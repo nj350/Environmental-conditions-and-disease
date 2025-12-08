@@ -1,6 +1,8 @@
 # Environmental-conditions-and-disease
 Data and code for analysis conducted in modelling portion of environmental conditions and disease paper which identifies variables associated with SCTLD.
 
+If using the code please consider citing the paper once it's published!
+
 Four R markdown files are included: 
 
 SCTLD prevalence uses DRM, CREMP and SECREMP data to assess disease susceptibility. SCTLD severity which uses CREMP and SECREMP data to assess mortality associated with disease.
