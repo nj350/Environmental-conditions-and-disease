@@ -22,9 +22,6 @@ PAR = monthly surface downwelling photosynthetic flux in air measured in einstei
 
 No data 2021-06 or 2018-07 or 2018-05 or or 2019-05 or 2019-10 or 2015-09
 
-Salinity - from HYCOM, daily at 4 km resolution - converted to monthly mean
-
-2013-2019 daily salinity with correct time
 2019-2022 hourly data, too large to extract combined, dates are hard to convert therefore are collated with year and mean month for analysis - months Jan-Jun are month = 06, months Jul-Dec are month = 12
 2020-2021 Florida Keys and Tortugas
 2021-2022 Dry Tortugas only
@@ -40,8 +37,5 @@ SCTLD prevalence: Abundance = MCAV abundance per site
 SCTLD severity: Rel.change.1 = change from t to t+1
 		    Rel.change.2 = change from t to t+2
 		    Abs.change = number of colony change t to t+1		
-		    
-		    Na = no calculation as no colonies
-		    Inf = from zero colonies in t to 0> in year t+n	
 
-# Many collinear variables removed- chl and kd correlated at all stages and therefore only chl.max selected, par.max and par.mean highly correlated therefore par mean removed,Temp.min adn temp mean (and min.3, mean.3) collinear and therefore removed, heat.3 and heat.yr collinear
+Note: Many collinear variables removed in analysis stages - chl and kd correlated at all stages and therefore only chl.max selected, par.max and par.mean highly correlated therefore par mean removed,Temp.min adn temp mean (and min.3, mean.3) collinear and therefore removed, heat.3 and heat.yr collinear
