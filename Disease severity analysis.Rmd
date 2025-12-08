@@ -1,0 +1,721 @@
+---
+title: "Disease severity analysis"
+author: "Nick Jones"
+date: "2024-11-26"
+output:
+  html_document: default
+  pdf_document: default
+---
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(tidyverse)
+library(lubridate)
+library(stringr)
+library(moments)
+library(vegan)
+library(randomForest)
+library(varImp)
+library(pdp)
+library(MESS)
+library(glmmTMB)
+library(DHARMa)
+library(emmeans)
+library(performance)
+library(corrplot)
+library(lattice)
+library(sjPlot)
+```
+
+### Load data
+
+```{r}
+
+data <- read.csv("C:\\Users\\nj350\\OneDrive - Nova Southeastern University\\Documents\\Grants and Funding\\2024\\DEP CPR\\Jones_Fuess\\Data\\Summary Data\\Disease severity and predictors.csv")
+
+```
+
+### Select data
+
+```{r}
+
+str(data)
+
+data$Site <- as.factor(data$Site)
+data$Subregion <- as.factor(data$Subregion)
+data$Region <- as.factor(data$Region)
+data$Habitat <- as.factor(data$Habitat)
+data$fYear <- as.factor(data$Year)
+
+#format date
+data$newdate <- strptime(as.character(data$Date), "%m/%d/%Y")
+data$txtdate <- format(data$newdate, "%Y-%m-%d")
+data$Date <- as.Date(data$txtdate)
+data <- dplyr::select(data, -newdate, -txtdate)
+
+#see what the max decline is per site
+max.decline <- data %>%
+  group_by(Site) %>%
+  summarise(Max.change = min(Rel.change.2))
+
+#subset data over periods - site by site basis when 
+severity <- subset(data, Subregion == "Broward" & Year == 2016|
+                     Subregion == "Broward" & Year == 2017|
+                     Subregion == "Miami" & Year == 2016|
+                     Subregion == "Miami" & Year == 2017|
+                     Subregion == "Biscayne" & Year == 2016|
+                     Subregion == "Biscayne" & Year == 2017|
+                     Subregion == "Deerfield" & Year == 2017|
+                     Subregion == "Deerfield" & Year == 2018|
+                     Subregion == "Martin" & Year == 2016 |
+                     Subregion == "Martin" & Year == 2017 |
+                     Subregion == "Palm Beach" & Year == 2016|
+                     Subregion == "Palm Beach" & Year == 2017|
+                     Subregion == "UK" & Year == 2018|
+                     Subregion == "UK" & Year == 2019|
+                     Subregion == "MK" & Year == 2018 |
+                     Subregion == "MK" & Year == 2019|
+                     Subregion == "LK" & Year == 2020|
+                     Subregion == "LK" & Year == 2021|
+                     Subregion == "DRTO" & Year == 2021|
+                     Subregion == "DRTO" & Year == 2022)
+
+increases <- subset(severity, Rel.change.2 > -1)
+
+#initial data subset as Broward/Miami/Biscayne 2014-2016, Deerfield-Palm Beach/Martin 2015-2017, Upper/upper Keys 2016-2018, lower keys 2017-2019 and Dry Tortugas 2020-2022
+
+#3 sites have mcav that die at different times, DC3 in 2018, dc6 2017 or 2018, west turtle 2019
+#a further 8 had no change, DC2 in 2017, alligator deep in 2017
+#therefore date ranges expanded by a year for some to account for the peak period when SCTLD impacting an area
+
+#then subset to see when the biggest decline in mcav
+
+sev.max <- severity %>% group_by(Site) %>%
+  slice(which.min(Rel.change.2))
+
+summary(sev.max) #mean = -45.5%, median -46.6%
+str(sev.max)
+
+#write.csv(sev.max, file = "Severity data for modelling.csv", row.names = F)
+
+ggplot(data) +
+  geom_boxplot(aes(x = Subregion, y = Rel.change.2, group = Subregion))
+
+ggplot(sev.max) +
+  geom_boxplot(aes(x = Subregion, y = Rel.change.2, group = Subregion))
+
+```
+
+### Check multicollinearity
+
+```{r}
+
+#check if correlation coefficient over 90 and remove one of the collinear variables
+M <- cor(sev.max[,17:39], method = "spearman") #spearman good for non-normal data with outliers
+
+corrplot(M, method = 'number')
+
+#again all chl and kd metrics collinear - keep chl.max again
+
+```
+### Summarise environmental data
+
+```{r}
+
+summary(sev.max)
+
+just.env <- sev.max[, 17:40]
+
+env.summary <- just.env %>%
+      summarise(mean(Chl.max), sd(Chl.max),
+                mean(par.max), sd(par.max),
+                mean(par.mean), sd(par.mean),
+                mean(Temp.max.prior), sd(Temp.max.prior),
+                mean(Temp.max), sd(Temp.max),
+                mean(Temp.mean.prior), sd(Temp.mean.prior), 
+                mean(Temp.mean), sd(Temp.mean),
+                mean(Temp.min.prior), sd(Temp.min.prior), 
+                mean(Temp.min), sd(Temp.min),
+                mean(Heat.prior), sd(Heat.prior), 
+                mean(Heat.1), sd(Heat.1),
+                mean(Cold.prior), sd(Cold.prior), 
+                mean(Cold.1), sd(Cold.1),
+                mean(DHW), sd(DHW))
+
+#write.csv(env.summary, "Disease severity environment summary.csv", row.names = F)
+
+```
+
+# Random Forest analysis
+
+```{r}
+#initial modelling suggested can't fathom how there's a positive value so removed the one site where there was an increase
+
+sev.max2 <- subset(sev.max, Rel.change.2 < 1)
+
+set.seed(1985)
+
+forest.1 <- randomForest(Rel.change.2 ~ Temp.max + Temp.max.prior + Temp.mean +  Temp.mean.prior + Temp.min + Temp.min.prior +
+                           Heat.1 + Heat.prior + Cold.1 + Cold.prior + DHW + 
+                           Chl.max + par.max + par.mean,
+                         data = sev.max2, importance = T,
+                         replace = T, ntree = 1000)
+
+plot(forest.1) #displays cross validation error rate against the number of trees to assess whether the forest is reliable
+print(forest.1) #very high mean squared residuals and % var explained, need to simplify model considerably
+
+#severity predictions of the random forest at each array based upon model
+p.rf <- predict(forest.1, newdata=sev.max2)
+length(unique(p.rf))
+
+#calculate the root mean squared error using the out of bag predictions- how far predicted values are from observed values in the regression analysis (how concentrated the data are around line of best fit)
+#summarises how different the fitted predictions are with the actual data, quantiles and extremes are - rpp cntains each data point comparison
+summary(r.rpp <- sev.max2$Rel.change.2 - p.rf) #mean is good, extremes off, low survival is overestimated, high survival is underestimated
+
+rmse.rf <- sqrt(sum(r.rpp^2)/length(r.rpp)) #sqrt of the sum of squareds/length = distance between actual and predicted values
+
+summary(sev.max$Rel.change.2)
+summary(p.rf) #model is more conservative - lower values quite a way off, mean and median good
+
+#Plot predicted vs actual values
+ggplot(sev.max2, aes(x = Rel.change.2, y = p.rf)) +
+         geom_point() +
+  geom_abline()+
+         labs(x = "Actual", y = "Fitted")+
+         scale_y_continuous(limits = c(-100,100))+
+         scale_x_continuous(limits = c(-100,100)) #actually looks pretty good, underestimates mortality at low values
+
+set.seed(2509)
+forest.2 <- randomForest(Rel.change.2 ~ Temp.max + Temp.max.prior + Temp.mean +  Temp.mean.prior+ Temp.min + Temp.min.prior +
+                           Heat.1 + Heat.prior + Cold.1 + Cold.prior + DHW + 
+                           Chl.max + par.max + par.mean,
+                         data = sev.max2, importance = T,
+                         replace = T, ntree = 1000)
+
+round(importance(forest.2),2)
+print(forest.2) #very high mean squared residuals and % var explained, need to simplify model considerably
+
+p.rf2 <- predict(forest.2, newdata=sev.max2)
+
+summary(r.rpp <- sev.max2$Rel.change.2 - p.rf)
+
+ggplot(sev.max2, aes(x = Rel.change.2, y = p.rf2)) +
+         geom_point() +
+  geom_abline()+
+         labs(x = "Actual", y = "Fitted")+
+         scale_y_continuous(limits = c(-100,100))+
+         scale_x_continuous(limits = c(-100,100)) #actually looks pretty good, underestimates mortality at low values
+
+```
+
+### Extract Variable Importance
+
+```{r}
+
+#extracts variable importance
+imp1 <- as.data.frame(round(importance(forest.1), 2)) #extracts variable importance
+imp1$Var.Names <- row.names(imp1)
+imp2 <- as.data.frame(round(importance(forest.2), 2))
+imp2$Var.Names <- row.names(imp2)
+importance <- full_join(imp1, imp2, by = "Var.Names") #joins var importance from both models
+names(importance) <- c("Imp1", "Node.1", "Var.Names", "Imp2", "Node.2")
+importance$Imp <- (importance$Imp1+importance$Imp2)/2
+importance.order <- importance[order(-importance$Imp),] #orders variable importance 
+cumsumbinning(importance.order$Imp, threshold = (sum(importance$Imp)*0.75), cutwhenpassed = T) #use first 4 variables
+#looks at cutoffs at 75% total variable importance explained (e.g. vars with a 1 are in the top 75%, 2 and above are less important)
+importance.order
+mean(forest.1$mse) 
+sum(importance$Imp)
+
+#so R2 not high but we're looking to identify the most important variables
+
+ggplot(importance, aes(x=Var.Names,  y=Imp)) +
+  geom_segment(aes(x=reorder(Var.Names,Imp), xend=Var.Names, y=0, yend=Imp), color="grey") +
+  geom_point(aes(color=Imp), size = 5) +
+  labs(y = bquote("%IncMSE"))+
+  theme_light() +
+  coord_flip()+
+  theme_classic()+
+  theme(axis.text.y = element_text(size = 12, colour = "black"), 
+        axis.title.y = element_blank(), 
+        axis.text.x = element_text(size = 12, colour = "black"), 
+        axis.title.x = element_text(size = 14),
+        axis.line = element_line(linewidth = 1), 
+        axis.ticks = element_blank(),legend.position="")+
+  scale_color_continuous(type= "viridis") #only first 4 variables seem to have any impact, but lets remove negatives first and then reassess
+
+```
+
+### Trim model - we can remove a number of predictors
+
+```{r}
+
+set.seed(25091985)
+
+forest.3 <- randomForest(Rel.change.2 ~ Temp.max + Temp.max.prior + Temp.mean +  Temp.min +
+                           Heat.1 + Cold.1 + 
+                           Chl.max + par.max,
+                         data = sev.max2, importance = T,
+                         replace = T, ntree = 1000) #removed temp.min.prior as well as was negative
+
+round(importance(forest.3),2)
+print(forest.3) #still not much explained but better than a null model
+
+#predicted values using original data
+p.rf3 <- predict(forest.3, newdata=sev.max2)
+
+#summary of actual values vs predicted values
+summary(r.rpp <- sev.max2$Rel.change.2 - p.rf3) #still well off at the extremes, but better. Basically it can't fathom how positive value so  remove?
+
+summary(p.rf3)
+
+ggplot(sev.max2, aes(x = Rel.change.2, y = p.rf3)) +
+         geom_point() +
+  geom_abline()+
+         labs(x = "Actual", y = "Fitted")+
+         scale_y_continuous(limits = c(-100,100))+
+         scale_x_continuous(limits = c(-100,100))
+
+#generally underestimates disease. some zeroes where you'd expect disease (likely timing related) and not good at estimating high disease prevalence
+
+```
+
+```{r}
+
+imp3 <- as.data.frame(round(importance(forest.3), 2))
+imp3$Var.Names <- row.names(imp3)
+names(imp3) <- c("Imp", "Node.3", "Var.Names")
+
+ggplot(imp3, aes(x=Var.Names,  y=Imp)) +
+  geom_segment(aes(x=reorder(Var.Names,Imp), xend=Var.Names, y=0, yend=Imp), color="grey") +
+  geom_point(aes(color=Imp), size = 5) +
+  labs(y = bquote("%IncMSE"))+
+  theme_light() +
+  coord_flip()+
+  theme_classic()+
+  theme(axis.text.y = element_text(size = 12, colour = "black"), 
+        axis.title.y = element_blank(), 
+        axis.text.x = element_text(size = 12, colour = "black"), 
+        axis.title.x = element_text(size = 14),
+        axis.line = element_line(linewidth = 1), 
+        axis.ticks = element_blank(),legend.position="")+
+  scale_color_continuous(type= "viridis")
+
+#temp max, mean, prior and chl.max much higher than the others
+
+```
+
+```{r}
+
+importance.order <- imp3[order(-imp3$Imp),]
+
+cumsumbinning(imp3$Imp, threshold = (sum(imp3$Imp)*0.75), cutwhenpassed = T) #use first 10 variables
+#suggests top 5 important temp regime and chl.max
+
+set.seed(25091985)
+
+forest.4 <- randomForest(Rel.change.2 ~ Temp.max + Temp.max.prior + Temp.mean +  Temp.min +
+                          Chl.max,
+                         data = sev.max2, importance = T,
+                         replace = T, ntree = 1000)
+
+round(importance(forest.4),2)
+print(forest.4) #7.65
+
+```
+
+#check model fit
+
+```{r}
+p.rf4 <- predict(forest.4, newdata=sev.max2)
+
+#summary of actual values vs predicted values
+summary(r.rpp <- sev.max2$Rel.change.2 - p.rf4) #still well off at the extremes, but mean and median good
+
+summary(p.rf4)
+
+ggplot(sev.max2, aes(x = Rel.change.2, y = p.rf4)) +
+         geom_point() +
+  geom_abline()+
+         labs(x = "Actual", y = "Fitted")+
+         scale_y_continuous(limits = c(-100,100))+
+         scale_x_continuous(limits = c(-100,100))
+
+imp4 <- as.data.frame(round(importance(forest.4), 2))
+imp4$Var.Names <- row.names(imp4)
+names(imp4) <- c("Imp", "Node.3", "Var.Names")
+
+ggplot(imp4, aes(x=Var.Names,  y=Imp)) +
+  geom_segment(aes(x=reorder(Var.Names,Imp), xend=Var.Names, y=0, yend=Imp), color="grey") +
+  geom_point(aes(color=Imp), size = 5) +
+  labs(y = bquote("%IncMSE"))+
+  theme_light() +
+  coord_flip()+
+  theme_classic()+
+  theme(axis.text.y = element_text(size = 12, colour = "black"), 
+        axis.title.y = element_blank(), 
+        axis.text.x = element_text(size = 12, colour = "black"), 
+        axis.title.x = element_text(size = 14),
+        axis.line = element_line(linewidth = 1), 
+        axis.ticks = element_blank(),legend.position="")+
+  scale_color_continuous(type= "viridis")
+
+#model improved - lets see if more model trimming needed then plot partial regressions
+```
+
+
+```{r}
+
+set.seed(1252024)
+
+forest.5 <- randomForest(Rel.change.2 ~ Temp.max + Temp.max.prior + Temp.mean +
+                          Chl.max,
+                         data = sev.max2, importance = T,
+                         replace = T, ntree = 1000)
+
+round(importance(forest.5),2)
+print(forest.5) #12.15 - much better model
+
+p.rf5 <- predict(forest.5, newdata=sev.max2)
+
+summary(r.rpp <- sev.max2$Rel.change.2 - p.rf3) #still well off at the extremes, but better. Basically it can't fathom how positive value so  remove?
+
+summary(p.rf3)
+
+ggplot(sev.max2, aes(x = Rel.change.2, y = p.rf5)) +
+         geom_point() +
+  geom_abline()+
+         labs(x = "Actual", y = "Fitted")+
+         scale_y_continuous(limits = c(-100,100))+
+         scale_x_continuous(limits = c(-100,100))
+
+```
+
+# Final random forest variable importance
+
+```{r}
+
+imp5 <- as.data.frame(round(importance(forest.5), 2))
+imp5$Var.Names <- row.names(imp5)
+names(imp5) <- c("Imp", "Node.3", "Var.Names")
+
+ggplot(imp5, aes(x=Var.Names,  y=Imp)) +
+  geom_segment(aes(x=reorder(Var.Names,Imp), xend=Var.Names, y=0, yend=Imp), color="grey") +
+  geom_point(aes(color=Imp), size = 5) +
+  labs(y = bquote("%IncMSE"))+
+  theme_light() +
+  coord_flip()+
+  theme_classic()+
+  theme(axis.text.y = element_text(size = 12, colour = "black"), 
+        axis.title.y = element_blank(), 
+        axis.text.x = element_text(size = 12, colour = "black"), 
+        axis.title.x = element_text(size = 14),
+        axis.line = element_line(linewidth = 1), 
+        axis.ticks = element_blank(),legend.position="")+
+  scale_color_continuous(type= "viridis")
+
+```
+
+### Extract those main variables and look at relationship with disease severity
+
+```{r}
+
+sev.temp.max <- forest.5 %>%  
+  partial(pred.var = "Temp.max", plot.engine = "ggplot2") %>%
+  plotPartial(smooth = TRUE, lwd = 2, ylab = expression(Change.Colony.abundance))
+ # disease.sev declines with max temp
+sev.temp.max
+
+sev.temp.mean <- forest.5 %>% 
+  partial(pred.var = "Temp.mean", plot.engine = "ggplot2") %>%
+  plotPartial(smooth = TRUE, lwd = 2, ylab = expression(Change.Colony.abundance))
+ # disease.sev declines with mean temp
+sev.temp.mean
+
+sev.max.prior <- forest.5 %>%  
+  partial(pred.var = "Temp.max.prior", plot.engine = "ggplot2") %>%
+  plotPartial(smooth = TRUE, lwd = 2, ylab = expression(Change.Colony.abundance))
+ # disease.sev declines with prior max temp
+sev.max.prior 
+
+sev.chl.max <- forest.5 %>%  
+  partial(pred.var = "Chl.max", plot.engine = "ggplot2") %>%
+  plotPartial(smooth = TRUE, lwd = 2, ylab = expression(Change.Colony.abundance))
+ # disease.sev declines with chlorophyll max over 20, before that its increasing mortality with chl
+sev.chl.max
+
+```
+### GLM - Temp.max, Temp.mean, Temp.max.prior, Chl.max
+##### No need for mixed model, unless there appears to be spatial autocorrelation
+
+#all values are negative best bet is probs proportion that died, add weights to number of colonies
+
+```{r}
+#convert Relative change from x to y into proportion dead (0-1) to model as binomial GLM. No need for GLMM, no repeated measures or obvious need for random effect
+
+Proportion.dead <- (sev.max2$Rel.change.2/100)*-1
+
+summary(Proportion.dead)
+
+modelled.dead <- (p.rf5/100)*-1
+
+estimates <- data.frame(Proportion.dead, modelled.dead)
+sev.max2 <- data.frame(sev.max2, estimates)
+
+hist(sev.max2$Rel.change.2) #negative values but actually pretty normally distributed, try binomial first, then maybe fit as lm
+hist(estimates$Proportion.dead)
+hist(estimates$modelled.dead)
+
+#full model
+model.full <- glm(Proportion.dead ~ Temp.max * Temp.mean * Temp.max.prior * Chl.max, data = sev.max2, 
+                  family = binomial, weights = Count.2) #count.2 is initial abundance
+
+summary(model.full) #looks too complex judging by standard errors
+
+#simplify full model
+
+mod.1 <- glm(Proportion.dead ~ Temp.max + Temp.mean + Temp.max.prior + Chl.max +
+  Temp.max:Chl.max + Temp.mean:Chl.max + Temp.max.prior:Chl.max +
+  Temp.max:Temp.mean + Temp.max:Temp.max.prior +
+  Temp.mean:Temp.max.prior, data = sev.max2, 
+                  family = binomial, weights = Count.2)
+
+summary(mod.1)
+
+#check overdispersion
+
+mod.1$deviance/mod.1$df.residual #evidence of slight overdispersion, fit quasibinomial
+
+mod.1a <- glm(Proportion.dead ~ Temp.max + Temp.mean + Temp.max.prior + Chl.max +
+  Temp.max:Chl.max + Temp.mean:Chl.max + Temp.max.prior:Chl.max +
+  Temp.max:Temp.mean + Temp.max:Temp.max.prior +
+  Temp.mean:Temp.max.prior, data = sev.max2, 
+                  family = quasibinomial, weights = Count.2)
+summary(mod.1a)
+
+#now backwards selection
+
+mod.2 <- glm(Proportion.dead ~ Temp.max + Temp.mean + Temp.max.prior + Chl.max +
+  Temp.max:Chl.max + Temp.mean:Chl.max + Temp.max.prior:Chl.max +
+  Temp.max:Temp.mean + Temp.max:Temp.max.prior, data = sev.max2, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.2)
+
+mod.3 <- glm(Proportion.dead ~ Temp.max + Temp.mean + Temp.max.prior + Chl.max +
+  Temp.max:Chl.max + Temp.mean:Chl.max + Temp.max.prior:Chl.max 
+  + Temp.max:Temp.max.prior, data = sev.max2, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.3)
+
+mod.4 <- glm(Proportion.dead ~ Temp.max + Temp.mean + Temp.max.prior + Chl.max +
+  Temp.max:Chl.max + Temp.mean:Chl.max + Temp.max.prior:Chl.max, data = sev.max2, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.4)
+
+#compare removing Temp.max:Chl.max and Temp.mean:Chl.max
+
+mod.5 <- glm(Proportion.dead ~ Temp.max + Temp.mean + Temp.max.prior + Chl.max +
+  Temp.mean:Chl.max + Temp.max.prior:Chl.max, data = sev.max2, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.5)
+
+mod.6 <- glm(Proportion.dead ~ Temp.max + Temp.mean + Temp.max.prior + Chl.max +
+  Temp.max:Chl.max + Temp.max.prior:Chl.max, data = sev.max2, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.6)
+
+#look similar, but , mod.5 slightly better larger estimated effect size Temp.mean:Chl.max
+
+mod.7 <- glm(Proportion.dead ~ Temp.max + Temp.mean + Temp.max.prior + Chl.max +
+  Temp.mean:Chl.max, data = sev.max2, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.7)
+
+mod.8 <- glm(Proportion.dead ~ Temp.max + Temp.mean + Chl.max +
+  Temp.mean:Chl.max, data = sev.max2, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.8) #everything significant, keep model and do model validation
+
+mod.9 <- glm(Proportion.dead ~ Temp.max + Chl.max +
+  Temp.mean:Chl.max, data = sev.max2, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.9)
+
+#very similar between Chl.max and Temp.mean:Chl.max, remove interaction
+
+mod.10 <- glm(Proportion.dead ~ Temp.max + Chl.max, data = sev.max2, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.10)
+
+mod.11 <- glm(Proportion.dead ~ Temp.max, data = sev.max2, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.11) # Maximum temperature significantly  
+plot(mod.11) #51 appears to be major outlier in qqplot - suggest removing
+
+plot(residuals(mod.11)~fitted(mod.11)) #one big outlier
+
+plot(residuals(mod.11)~sev.max2$Temp.max)
+#the maze skews everything as nothing dies, suggest removing and re-running models
+
+```
+
+#rewmove the maze which is an outlier and re-run
+
+
+```{r}
+#after removing the maze alone the leverage plot suggested Rawa reef also outlier so removed
+sev.max3 <- subset(sev.max2, Site != "The Maze" & Site != "Rawa Reef")
+summary(sev.max3)
+
+#full model
+model.full <- glm(Proportion.dead ~ Temp.max * Temp.mean * Temp.max.prior * Chl.max, data = sev.max3, 
+                  family = binomial, weights = Count.2) #count.2 is initial abundance
+
+summary(model.full) #looks too complex judging by standard errors
+
+#simplify full model
+
+mod.1 <- glm(Proportion.dead ~ Temp.max + Temp.mean + Temp.max.prior + Chl.max +
+  Temp.max:Chl.max + Temp.mean:Chl.max + Temp.max.prior:Chl.max +
+  Temp.max:Temp.mean + Temp.max:Temp.max.prior +
+  Temp.mean:Temp.max.prior, data = sev.max3, 
+                  family = binomial, weights = Count.2)
+
+summary(mod.1)
+
+#check overdispersion
+
+mod.1$deviance/mod.1$df.residual #evidence of slight overdispersion, fit quasibinomial
+
+mod.1a <- glm(Proportion.dead ~ Temp.max + Temp.mean + Temp.max.prior + Chl.max +
+  Temp.max:Chl.max + Temp.mean:Chl.max + Temp.max.prior:Chl.max +
+  Temp.max:Temp.mean + Temp.max:Temp.max.prior +
+  Temp.mean:Temp.max.prior, data = sev.max3, 
+                  family = quasibinomial, weights = Count.2)
+summary(mod.1a)
+
+#now backwards selection
+
+mod.2 <- glm(Proportion.dead ~ Temp.max + Temp.mean + Temp.max.prior + Chl.max +
+  Temp.max:Chl.max + Temp.mean:Chl.max + Temp.max.prior:Chl.max +
+  Temp.max:Temp.mean + Temp.max:Temp.max.prior, data = sev.max3, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.2)
+
+mod.3 <- glm(Proportion.dead ~ Temp.max + Temp.mean + Temp.max.prior + Chl.max +
+  Temp.max:Chl.max + Temp.max:Temp.mean + Temp.max.prior:Chl.max 
+  + Temp.max:Temp.max.prior, data = sev.max3, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.3)
+
+mod.4 <- glm(Proportion.dead ~ Temp.max + Temp.mean + Temp.max.prior + Chl.max +
+  Temp.mean:Chl.max + Temp.max:Temp.mean +Temp.max.prior:Chl.max, data = sev.max3, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.4)
+
+mod.5 <- glm(Proportion.dead ~ Temp.max + Temp.mean + Temp.max.prior + Chl.max +
+  Temp.mean:Chl.max + Temp.max.prior:Chl.max, data = sev.max3, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.5)
+
+mod.6 <- glm(Proportion.dead ~ Temp.max + Temp.mean + Temp.max.prior + Chl.max +
+  Temp.max.prior:Chl.max, data = sev.max3, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.6)
+
+mod.7 <- glm(Proportion.dead ~ Temp.max + Temp.mean + Temp.max.prior + Chl.max, data = sev.max3, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.7)
+
+mod.8 <- glm(Proportion.dead ~ Temp.max + Temp.max.prior + Chl.max, data = sev.max3, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.8)
+
+mod.9 <- glm(Proportion.dead ~ Temp.max + Temp.max.prior, data = sev.max3, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.9)
+
+mod.10 <- glm(Proportion.dead ~ Temp.max, data = sev.max3, 
+                  family = quasibinomial, weights = Count.2)
+
+summary(mod.10)
+
+plot(mod.10)
+
+(mod.10$null.deviance- mod.10$deviance)/ mod.10$null.deviance #model explains 56% variation
+
+plot(residuals(mod.10)~fitted(mod.10)) #looks good
+
+plot(residuals(mod.10)~sev.max3$Temp.max) #looks good
+
+```
+
+### Convert logit coefficient to probability
+
+```{r}
+
+coef.10 <- coefficients(mod.10)
+
+exp(coef.10)/(1+exp(coef.10))
+1/(exp(-0.817)/(1+exp(-0.817)))
+# negative relationship with max.temp so to get true probability do 1/prob
+
+print(1/0.3063635)
+# 3 times less likely to die with each unit increase in temp
+```
+
+# Primary environmental driver of disease severity
+
+```{r}
+
+predict <- predict(mod.10, newdata = sev.max3, type = "response")
+
+sev.max3 <- cbind(sev.max3, predict)
+colnames(sev.max3)[colnames(sev.max3) == "predict"] <- "GLM.pred"
+
+ggplot(sev.max3)+
+  geom_smooth(aes(x = Temp.max, y = GLM.pred), method = "glm")+
+  geom_point(aes(x = Temp.max, y = modelled.dead), size = 2)+
+  geom_point(aes(x = Temp.max, y = modelled.dead), colour = "grey", size = 1.5)+
+  theme_classic()+
+  theme(axis.text.y = element_text(size = 12, colour = "black"), 
+        axis.title.y = element_text(size = 14), 
+        axis.text.x = element_text(size = 12, colour = "black"), 
+        axis.title.x = element_text(size = 14),
+        axis.line = element_line(linewidth = 1))+
+  scale_y_continuous(limits = c(0,1))+
+  scale_x_continuous(limits = c(30, 34))+
+      labs(y = bquote('Mortality Probability'), x = "Maximum Temperature °c")
+
+#ggsave(file = "Disease severity vs Maximum temperature.png")
+
+```
+
+
+
+
+
+
+
+
+
+

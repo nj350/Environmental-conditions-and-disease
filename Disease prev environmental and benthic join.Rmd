@@ -1,0 +1,788 @@
+---
+title: "Joining environmental and benthic data"
+author: "Nick Jones"
+date: "2024-11-11"
+output: html_document
+---
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(tidyverse)
+library(lubridate)
+```
+
+### Load data
+
+```{r}
+
+disease.prev <- read.csv("C:\\Users\\nj350\\OneDrive - Nova Southeastern University\\Documents\\Grants and Funding\\2024\\DEP CPR\\Jones_Fuess\\Data\\Compiled Data\\SCTLD prevalence.csv")
+
+kd <- read.csv("C:\\Users\\nj350\\OneDrive - Nova Southeastern University\\Documents\\Grants and Funding\\2024\\DEP CPR\\Jones_Fuess\\Data\\Compiled Data\\Kd 490nm.csv")
+
+temp <- read.csv("C:\\Users\\nj350\\OneDrive - Nova Southeastern University\\Documents\\Grants and Funding\\2024\\DEP CPR\\Jones_Fuess\\Data\\Compiled Data\\Daily temperature.csv")
+
+chl <- read.csv("C:\\Users\\nj350\\OneDrive - Nova Southeastern University\\Documents\\Grants and Funding\\2024\\DEP CPR\\Jones_Fuess\\Data\\Compiled Data\\Chlorophyll_a conc.csv")
+
+par <- read.csv("C:\\Users\\nj350\\OneDrive - Nova Southeastern University\\Documents\\Grants and Funding\\2024\\DEP CPR\\Jones_Fuess\\Data\\Compiled Data\\PAR conc.csv")
+
+```
+
+### Check dates and convert to positx if needed
+
+```{r}
+
+#disease.prev$Date <- as.Date(disease.prev$Date)
+
+#option to cnvert date if needed
+#first line converts character vector to POSIX1t for date transformation
+disease.prev$newdate <- strptime(as.character(disease.prev$Date), "%m/%d/%Y")
+#formats the new date into correct format
+disease.prev$txtdate <- format(disease.prev$newdate, "%Y-%m-%d")
+#assigns date format to vector
+disease.prev$Date <- as.Date(disease.prev$txtdate)
+#removes dummy date vectors
+disease.prev <- dplyr::select(disease.prev, -newdate, -txtdate)
+
+```
+
+```{r}
+kd$Start.Date <- as.Date(kd$Start.Date)
+kd$End.Date <- as.Date(kd$End.Date)
+temp$Date <- as.Date(temp$Date)
+
+#first line converts character vector to POSIX1t for date transformation
+chl$newdate <- strptime(as.character(chl$Start.Date), "%m/%d/%Y")
+#formats the new date into correct format
+chl$txtdate <- format(chl$newdate, "%Y-%m-%d")
+#assigns date format to vector
+chl$Start.Date <- as.Date(chl$txtdate)
+#removes dummy date vectors
+chl <- dplyr::select(chl, -newdate, -txtdate)
+
+#first line converts character vector to POSIX1t for date transformation
+chl$newdate <- strptime(as.character(chl$End.Date), "%m/%d/%Y")
+#formats the new date into correct format
+chl$txtdate <- format(chl$newdate, "%Y-%m-%d")
+#assigns date format to vector
+chl$End.Date <- as.Date(chl$txtdate)
+#removes dummy date vectors
+chl <- dplyr::select(chl, -newdate, -txtdate)
+
+#first line converts character vector to POSIX1t for date transformation
+par$newdate <- strptime(as.character(par$Start.Date), "%m/%d/%Y")
+#formats the new date into correct format
+par$txtdate <- format(par$newdate, "%Y-%m-%d")
+#assigns date format to vector
+par$Start.Date <- as.Date(par$txtdate)
+#removes dummy date vectors
+par <- dplyr::select(par, -newdate, -txtdate)
+
+#first line converts character vector to POSIX1t for date transformation
+par$newdate <- strptime(as.character(par$End.Date), "%m/%d/%Y")
+#formats the new date into correct format
+par$txtdate <- format(par$newdate, "%Y-%m-%d")
+#assigns date format to vector
+par$End.Date <- as.Date(par$txtdate)
+#removes dummy date vectors
+par <- dplyr::select(par, -newdate, -txtdate)
+
+```
+
+### Join together satellite data
+
+```{r}
+#change names of kd and par values
+kd$kd <- kd$value
+par$par.val <- par$value
+
+str(kd)
+str(chl)
+str(par)
+
+#kd lat and lon are set to a different number of decimal points after 2014 for some reason. Convert all to 5
+kd$latDD <- round(kd$latDD, 5)
+kd$lonDD <- round(kd$lonDD, 5)
+
+chl$latDD <- round(chl$latDD, 5)
+chl$lonDD <- round(chl$lonDD, 5)
+
+par$latDD <- round(par$latDD, 5)
+par$lonDD <- round(par$lonDD, 5)
+
+sat.data <- left_join(chl, kd, by = c("Start.Date", "End.Date", "Year", "Month", "latDD", "lonDD"))
+sat.data <- left_join(sat.data, par, by = c("Start.Date", "End.Date", "Year", "Month", "latDD", "lonDD")) %>%
+  select(Start.Date, End.Date, Year, Month, latDD, lonDD, chlor_a, kd, par.val) %>%
+na.omit()
+
+unique(sat.data$latDD) 
+unique(sat.data$lonDD) 
+
+```
+
+### Extract all sites info and calculate distance from benthic to satellite sites
+
+```{r}
+
+library(sp)
+library(geosphere)
+
+env.sites <- sat.data %>%
+  group_by(latDD, lonDD) %>%
+  summarise(Mean = mean(kd)) %>%
+  select(latDD, lonDD)
+
+#create unique satellite name for each satellite data point
+env.sites$Satellite <- as.factor(row_number(env.sites))
+
+env.sites <- select(env.sites, Satellite, lonDD, latDD)
+
+sat.data <- full_join(env.sites, sat.data, by = c("latDD", "lonDD"))
+
+dis.sites <- disease.prev %>%
+  group_by(Site_name, latDD, lonDD) %>%
+  summarise(Mean = mean(Prev)) %>%
+  select(Site_name, lonDD, latDD) #2166 sites
+
+#creates a matrix of distances between all sites - columns = benthic sites, rows = env sites
+dist <- data.frame(distm(env.sites[,2:3], dis.sites[, 2:3], fun = distHaversine))
+
+#add column names and add a column with the correct satellite site for each row
+colnames(dist) <- dis.sites$Site_name
+dist$Satellite <- rownames(dist)
+
+#converts to long format and spatial join with 3 closest satellite site. 
+#Group by site then Slice_min extracts the 3 closest satellite sites to each benthic site by distance
+#selects site, satellite name and distance. 
+long.dist <- pivot_longer(dist, names_to = "Site", 
+  cols = 1:2166, values_to = "Distance", values_drop_na = T) %>%
+  group_by(Site) %>%
+  slice_min(order_by = Distance, n = 5) %>%
+  select(c(Site, Satellite, Distance))
+
+```
+
+### Calculate mean value of 3 closest environmental sites and then spatially join to each benthic site
+##### The spatial join is also similar to interpolating due to gaps in satellite due to orbit and sensing geometry 
+
+```{r}
+
+long.dist <- data.frame(long.dist)
+
+env.site.data <- left_join(sat.data, long.dist, by = "Satellite") %>%
+  na.omit() %>%
+  group_by(Site, Year, Month, Start.Date, End.Date) %>%
+  summarise(Chl.max = max(chlor_a), kd.max = max(kd), par.max = max(par.val),
+    Chl.mean = mean(chlor_a), kd.mean = mean(kd), par.mean = mean(par.val))
+  
+env.site.data <- data.frame(env.site.data)
+
+str(env.site.data)
+
+which(is.na(env.site.data))
+
+summary(env.site.data)
+
+```
+### Add column of 1 year before and 3 months before to benthic data
+
+```{r}
+
+str(disease.prev)
+
+disease.prev$Prev.Year <- disease.prev$Year-1
+
+disease.prev$Date.lag <- disease.prev$Date-365 #1 year prior
+disease.prev$lag.3.date <- disease.prev$Date-90 #3 months prior
+disease.prev$lag.3.month <- disease.prev$Month - 3
+disease.prev$lag.1.date <- disease.prev$Date-30 #1 month prior
+
+#write.csv(disease.prev, file = "Site Disease Info.csv", row.names = F)
+
+```
+
+### Calculate values for month prior to disease survey, 3 months prior and year prior
+
+```{r}
+
+#add common site name
+colnames(disease.prev)[colnames(disease.prev) == "Site_name"] <- "Site"
+
+disease.prev$Site <- as.factor(disease.prev$Site)
+
+#join data by site, year, month to give environmental conditions month before survey
+month.dis <- left_join(disease.prev, env.site.data, by = c("Site", "Year", "Month")) %>%
+  subset(Year < 2023 & Year > 2012)
+
+month.dis$Site <- as.factor(month.dis$Site)
+
+#check na's in case no data for certain site
+na.month <- month.dis[is.na(month.dis$Chl.max),]
+#some sites have no environmental data for the prior survey month, going to remove the 2013 data later so not worried about those, need to add data for the 2018 and 2021 surveys
+
+na.sites <- left_join(na.month, env.site.data, by = c("Site", "Year")) %>%
+  subset(Year > 2013)
+
+#extract data for prior month
+na.sites <- subset(na.sites, Month.y == Month.x-1) %>% 
+  select(Region, Date, Year, Month.x, Day, Subregion, Habitat, Site, latDD, lonDD, sciName, 
+         Count, SCTLD, Prev, Prev.Year, Date.lag, lag.3.date, lag.3.month, lag.1.date, Start.Date.y, End.Date.y, 
+         Chl.max.y, Chl.mean.y, 
+         kd.max.y, kd.mean.y, 
+         par.max.y, par.mean.y)
+names(na.sites) <- c("Region", "Date", "Year", "Month", "Day", "Subregion", "Habitat", 
+                     "Site", "latDD", "lonDD", "sciName", 
+                     "Count", "SCTLD", "Prev", "Prev.Year", 
+                     "Date.lag", "lag.3.date", "lag.3.month", "lag.1.date", "Start.Date", "End.Date", 
+                     "Chl.max", "Chl.mean", "kd.max", "kd.mean", "par.max", "par.mean")
+
+month.dis <- rbind(month.dis, na.sites) %>%
+  na.omit
+
+#calculate 3 monthly environmental data
+#join data by site, year
+
+month.3.dis <- left_join(disease.prev, env.site.data, by = c("Site", "Year"), 
+                        relationship = "many-to-many") %>%
+  subset(Year < 2023 & Year > 2012)
+month.3.dis$Site <- as.factor(month.3.dis$Site)
+
+# select data between lag months - end date is less than the survey date, but greater than the 3 month lag date
+
+month.3.dis <- month.3.dis %>%
+  group_by(Site, Year) %>%
+  subset(End.Date <= Date & End.Date > lag.3.date)
+
+#summarise lag data points for each survey
+month.3.summary <- month.3.dis %>%
+  group_by(Site, Year, Month.x) %>%
+  summarise(Prev = mean(Prev), Chl.max.3 = max(Chl.max), Chl.mean.3 = mean(Chl.mean),
+            par.max.3 = max(par.max), par.mean.3 = mean(par.mean), 
+            kd.max.3 = max(kd.max), kd.mean.3 = mean(kd.mean))
+
+colnames(month.3.summary)[colnames(month.3.summary) == "Month.x"] <- "Month"
+
+#str(month.dis)
+#str(month.3.summary)
+
+#check what sites are missing
+
+month.dis$Site[!(month.dis$Site %in% month.3.summary$Site)]
+#missing data from summary are sites Y%%%% which are data collected in 2023 - after SCTLD peaks and after environmental data cut off
+
+#calculate yearly environmental data
+year.dis <- left_join(disease.prev, env.site.data, by = c("Site"), 
+                        relationship = "many-to-many") %>%
+  subset(Year.x < 2023 & Year.x > 2012)
+year.dis$Site <- as.factor(year.dis$Site)
+
+# select data between lag months - end date is less than the survey date, but greater than the 1 year lag date
+
+year.dis <- year.dis %>%
+  group_by(Site) %>%
+  subset(End.Date <= Date & End.Date > Date.lag)
+  
+#summarise lag data points for each survey
+
+year.dis.summary <- year.dis %>%
+  group_by(Site, Year.x, Month.x) %>%
+  summarise(Prev = mean(Prev), Chl.max.yr = max(Chl.max), Chl.mean.yr = mean(Chl.mean),
+            par.max.yr = max(par.max), par.mean.yr = mean(par.mean), 
+            kd.max.yr = max(kd.max), kd.mean.yr = mean(kd.mean))
+
+colnames(year.dis.summary)[colnames(year.dis.summary) == "Year.x"] <- "Year"
+colnames(year.dis.summary)[colnames(year.dis.summary) == "Month.x"] <- "Month"
+
+#str(month.dis)
+#str(year.dis.summary)
+
+#join all 3 data frames together, subset so prevalence data is 2014 onwards (SCTLD first noted in 2014)
+
+all.env.data <- left_join(month.dis, month.3.summary, by = c("Site", "Year", "Month"))
+all.env.data <- left_join(all.env.data, year.dis.summary, by = c("Site", "Year", "Month")) %>%
+  subset(Year > 2013) %>%
+  select(Site, Date, Year, Month, Day, Region, Subregion, Habitat, latDD, lonDD, 
+         Count, SCTLD, Prev, 
+         Chl.max, Chl.max.3, Chl.max.yr, Chl.mean, Chl.mean.3, Chl.mean.yr,
+         kd.max, kd.max.3,kd.max.yr, kd.mean, kd.mean.3, kd.mean.yr, 
+         par.max, par.max.3, par.max.yr, par.mean, par.mean.3, par.mean.yr)
+
+which(is.na(all.env.data)) #prior month values are missing from 5 sites due to no satellite data that month - suggest using prior month
+
+```
+
+### Join sites to temperature data and create summaries
+
+```{r}
+str(temp)
+
+temp$Site_name <- as.factor(temp$Site_name)
+
+temp.sites <- temp %>%
+  group_by(Site_name, latDD, lonDD) %>%
+  summarise(Start.Year = min(Year)) %>%
+  select(Site_name, lonDD, latDD, Start.Year)
+
+dist.temp <- data.frame(distm(temp.sites[,2:3], dis.sites[, 2:3], fun = distHaversine))
+
+#add column names and add a column with the correct satellite site for each row
+colnames(dist.temp) <- dis.sites$Site_name
+dist.temp$Temp.Site <- temp.sites$Site_name
+
+#converts to long format and spatial join with 2 closest temperature sites. 
+#Group by site then Slice_min extracts the 2 closest temperature sites to each benthic site by distance
+#selects site, satellite name and distance. 
+long.dist.temp <- pivot_longer(dist.temp, names_to = "Site", 
+  cols = 1:2166, values_to = "Distance", values_drop_na = T) %>%
+  group_by(Site) %>%
+  slice_min(order_by = Distance, n = 1) %>%
+  select(c(Site, Temp.Site, Distance))
+
+long.dist.temp2 <- pivot_longer(dist.temp, names_to = "Site", 
+  cols = 1:2166, values_to = "Distance", values_drop_na = T) %>%
+  group_by(Site) %>%
+  slice_min(order_by = Distance, n = 2) %>%
+  select(c(Site, Temp.Site, Distance))
+
+```
+
+### Join temp data and site data
+```{r}
+
+long.dist.temp <- data.frame(long.dist.temp)
+
+colnames(temp)[colnames(temp) == "Site_name"] <- "Temp.Site"
+colnames(temp)[colnames(temp) == "Date"] <- "Temp.Date"
+
+temp.site.data <- left_join(temp, long.dist.temp, by = "Temp.Site") %>%
+  na.omit()
+ 
+temp.site.data <- data.frame(temp.site.data)
+
+head(temp.site.data)
+
+```
+
+### Add thermal thresholds
+```{r}
+
+thresholds <- read.csv("C:\\Users\\nj350\\OneDrive - Nova Southeastern University\\Documents\\Grants and Funding\\2024\\DEP CPR\\Jones_Fuess\\Data\\Temperature\\Thermal thresholds.csv")
+
+threshold.vals <- thresholds %>%
+    group_by(Subregion) %>%
+  summarise(Max.threshold = max(Val)+1, Min.threshold = min(Val)-1) 
+
+#add to disease prevalence, Deerfield - Biscayne thresholds based upon 2010-2014 HYCOM, Palm beach/Martin 2010-2015, keys/DRTO from 2010-2016 
+
+disease.prev <- left_join(disease.prev, threshold.vals, by = "Subregion")
+
+```
+
+#### Create metrics at each site and create a 2 site mean metric for each benthic site that can be used if site level data doesn't exist 
+
+### Site level summary metrics - will need to make 2 site metrics for sites where the closest temp data isn't available pre benthic survey
+
+```{r}
+
+#monthly mean temp
+month.temp <- left_join(disease.prev, temp.site.data, by = c("Site", "Year"), 
+                        relationship = "many-to-many") %>%
+  subset(Year < 2023 & Year > 2012)
+month.temp$Site <- as.factor(month.temp$Site)
+
+month.1.dis.temp <- month.temp %>%
+  group_by(Site, Year) %>%
+  subset(Temp.Date <= Date & Temp.Date > lag.1.date)
+
+month.1.dis.temp$Site <- as.factor(month.1.dis.temp$Site)
+
+month.1.temp.summary <- month.1.dis.temp %>%
+  group_by(Site, Year, Date) %>%
+  summarise(Prev = mean(Prev), Temp.max = max(Temp), Temp.mean = mean(Temp),
+            Temp.min = min(Temp))
+
+### Add heat stress and cold stress
+
+Heat.stress <- month.1.dis.temp %>%
+    group_by(Site, Year, Date)%>%
+  subset(Temp > Max.threshold) %>%
+  count()
+
+Cold.stress <- month.1.dis.temp %>%
+  group_by(Site, Year, Date)%>%
+    subset(Temp < Min.threshold) %>%
+  count()
+  
+stress <- left_join(Heat.stress, Cold.stress, 
+                    by = c("Site", "Year", "Date"))
+
+names(stress) <-  c("Site", "Year", "Date", "Heat.1", "Cold.1")
+
+month.1.temp.summary <- left_join(month.1.temp.summary, stress,
+                                  by = c("Site", "Year", "Date"))
+
+month.1.temp.summary$Heat.1[is.na(month.1.temp.summary$Heat.1)] <- 0
+month.1.temp.summary$Cold.1[is.na(month.1.temp.summary$Cold.1)] <- 0
+
+```
+  
+# select data between lag months - temp.date is less than the survey date, but greater than the 3 month lag date
+
+```{r}
+
+month.3.temp.dis <- month.temp %>%
+  group_by(Site, Year) %>%
+  subset(Temp.Date <= Date & Temp.Date > lag.3.date)
+
+#summarise lag data points for each survey
+month.3.temp.summary <- month.3.temp.dis %>%
+  group_by(Site, Year, Date) %>%
+  summarise(Prev = mean(Prev), Temp.max.3 = max(Temp), Temp.mean.3 = mean(Temp),
+            Temp.min.3 = min(Temp))
+
+### Add heat stress and cold stress
+
+Heat.stress <- month.3.temp.dis %>%
+  group_by(Site, Year, Date)%>%
+  subset(Temp > Max.threshold) %>%
+  count()
+
+Cold.stress <- month.3.temp.dis %>%
+    group_by(Site, Year, Date)%>%
+  subset(Temp < Min.threshold) %>%
+  count()
+  
+stress <- left_join(Heat.stress, Cold.stress, 
+                    by = c("Site", "Year", "Date"))
+
+names(stress) <-  c("Site", "Year", "Date", "Heat.3", "Cold.3")
+
+month.3.temp.summary <- left_join(month.3.temp.summary, stress,
+                                  by = c("Site", "Year", "Date"))
+
+month.3.temp.summary$Heat.3[is.na(month.3.temp.summary$Heat.3)] <- 0
+month.3.temp.summary$Cold.3[is.na(month.3.temp.summary$Cold.3)] <- 0
+
+```
+
+#check what sites are included
+
+```{r}
+
+month.1.temp.summary$Site[!(month.1.temp.summary$Site %in% month.3.temp.summary$Site)]
+
+```
+
+### Calculate yearly environmental data
+
+```{r}
+
+year.temp.dis <- left_join(disease.prev, temp.site.data, by = c("Site"), 
+                        relationship = "many-to-many") %>%
+  subset(Year.x < 2023 & Year.x > 2012)
+year.temp.dis$Site <- as.factor(year.temp.dis$Site)
+
+# select data between lag months - temp.date is less than the survey date, but greater than the 1 year lag date
+
+year.temp.dis <- year.temp.dis %>%
+  group_by(Site) %>%
+  subset(Temp.Date <= Date & Temp.Date > Date.lag)
+  
+#summarise lag data points for each survey
+
+year.temp.dis.summary <- year.temp.dis %>%
+  group_by(Site, Year.x, Date) %>%
+  summarise(Prev = mean(Prev), Temp.max.yr = max(Temp), Temp.mean.yr = mean(Temp),
+            Temp.min.yr = min(Temp))
+
+colnames(year.temp.dis.summary)[colnames(year.temp.dis.summary) == "Year.x"] <- "Year"
+colnames(year.temp.dis)[colnames(year.temp.dis) == "Year.x"] <- "Year"
+
+### Add heat stress and cold stress
+
+Heat.stress <- year.temp.dis %>%
+  group_by(Site, Year) %>%
+  subset(Temp > Max.threshold) %>%
+  count()
+
+Cold.stress <- year.temp.dis %>%
+    group_by(Site, Year) %>%
+  subset(Temp < Min.threshold) %>%
+  count()
+  
+stress <- left_join(Heat.stress, Cold.stress, 
+                    by = c("Site", "Year"))
+
+names(stress) <-  c("Site", "Year", "Heat.yr", "Cold.yr")
+
+year.temp.dis.summary <- left_join(year.temp.dis.summary, stress,
+                                  by = c("Site", "Year"))
+
+year.temp.dis.summary$Heat.yr[is.na(year.temp.dis.summary$Heat.yr)] <- 0
+year.temp.dis.summary$Cold.yr[is.na(year.temp.dis.summary$Cold.yr)] <- 0
+
+```
+
+### Join all 3 data frames together, subset so prevalence data is 2014 onwards (SCTLD first noted in 2014)
+
+```{r}
+all.temp.data <- full_join(month.1.temp.summary, month.3.temp.summary, by = c("Site", "Year", "Date"))
+all.temp.data <- full_join(all.temp.data, year.temp.dis.summary, by = c("Site", "Year", "Date")) %>%
+  subset(Year > 2013) %>%
+  select(Site, Date, Year, Prev.x, 
+         Temp.max, Temp.max.3, Temp.max.yr, Temp.mean, Temp.mean.3, Temp.mean.yr,
+         Temp.min, Temp.min.3, Temp.min.yr, Heat.1, Heat.3, Heat.yr, Cold.1, Cold.3, Cold.yr)
+
+```
+
+### Join environmental data pre site with temp data per site
+
+```{r}
+
+all.data <- left_join(all.env.data, all.temp.data, by = c("Site", "Date")) 
+
+prev.check <- all.data %>%
+  select(Site, Date, Prev, Prev.x) %>% 
+  na.omit
+
+prev.check$Dif <- prev.check$Prev - prev.check$Prev.x
+
+sum(prev.check$Dif) #should = 0 so that prevalence values are equal
+
+```
+### Figure out which sites have na temp data or are missing data
+
+```{r}
+
+na.temp.data <- all.data[is.na(all.data$Temp.max),]
+na.temp.data2 <- all.data[is.na(all.data$Temp.max.prior),]
+
+error.data <- subset(all.data, Temp.mean.yr > 29|
+                       Temp.max.yr < 29)
+
+#need to use the temp2 data for these
+ 
+all.data <- all.data %>%
+  subset(Temp.mean.yr <= 29 &
+           Temp.max.yr >= 29) %>%
+  na.omit()
+
+```
+
+### Calculate the temp values for 2 nearby sites to fill in if closest site temp data missing
+
+```{r}
+
+long.dist.temp2 <- data.frame(long.dist.temp2)
+
+temp.site.data2 <- left_join(temp, long.dist.temp2, by = "Temp.Site",
+                             relationship == "many-to-many") %>%
+  na.omit()
+ 
+temp.site.data2 <- data.frame(temp.site.data2) %>%
+  group_by(Site, Year, Month, Day, Temp.Date) %>%
+  summarise(Temp = mean(Temp))
+```
+
+```{r}
+
+#monthly mean temp
+month.temp2 <- left_join(disease.prev, temp.site.data2, by = c("Site", "Year"), 
+                        relationship = "many-to-many") %>%
+  subset(Year < 2023 & Year > 2012)
+month.temp2$Site <- as.factor(month.temp2$Site)
+
+month.1.dis.temp2 <- month.temp2 %>%
+  group_by(Site, Year) %>%
+  subset(Temp.Date <= Date & Temp.Date > lag.1.date)
+
+month.1.dis.temp2$Site <- as.factor(month.1.dis.temp2$Site)
+
+month.1.temp.summary2 <- month.1.dis.temp2 %>%
+  group_by(Site, Year, Date) %>%
+  summarise(Prev = mean(Prev), Temp.max = max(Temp), Temp.mean = mean(Temp),
+            Temp.min = min(Temp))
+
+### Add heat stress and cold stress
+
+Heat.stress2 <- month.1.dis.temp2 %>%
+    group_by(Site, Year, Date)%>%
+  subset(Temp > Max.threshold) %>%
+  count()
+
+Cold.stress2 <- month.1.dis.temp2 %>%
+  group_by(Site, Year, Date)%>%
+    subset(Temp < Min.threshold) %>%
+  count()
+  
+stress2 <- left_join(Heat.stress2, Cold.stress2, 
+                    by = c("Site", "Year", "Date"))
+
+names(stress2) <-  c("Site", "Year", "Date", "Heat.1", "Cold.1")
+
+month.1.temp.summary2 <- left_join(month.1.temp.summary2, stress2,
+                                  by = c("Site", "Year", "Date"))
+
+month.1.temp.summary2$Heat.1[is.na(month.1.temp.summary2$Heat.1)] <- 0
+month.1.temp.summary2$Cold.1[is.na(month.1.temp.summary2$Cold.1)] <- 0
+```
+
+# select data between lag months - temp.date is less than the survey date, but greater than the 3 month lag date
+
+```{r}
+
+month.3.temp.dis2 <- month.temp2 %>%
+  group_by(Site, Year) %>%
+  subset(Temp.Date <= Date & Temp.Date > lag.3.date)
+
+#summarise lag data points for each survey
+month.3.temp.summary2 <- month.3.temp.dis2 %>%
+  group_by(Site, Year, Date) %>%
+  summarise(Prev = mean(Prev), Temp.max.3 = max(Temp), Temp.mean.3 = mean(Temp),
+            Temp.min.3 = min(Temp))
+
+### Add heat stress and cold stress
+
+Heat.stress2 <- month.3.temp.dis2 %>%
+  group_by(Site, Year, Date)%>%
+  subset(Temp > Max.threshold) %>%
+  count()
+
+Cold.stress2 <- month.3.temp.dis2 %>%
+    group_by(Site, Year, Date)%>%
+  subset(Temp < Min.threshold) %>%
+  count()
+  
+stress2 <- left_join(Heat.stress2, Cold.stress2, 
+                    by = c("Site", "Year", "Date"))
+
+names(stress2) <-  c("Site", "Year", "Date", "Heat.3", "Cold.3")
+
+month.3.temp.summary2 <- left_join(month.3.temp.summary2, stress2,
+                                  by = c("Site", "Year", "Date"))
+
+month.3.temp.summary2$Heat.3[is.na(month.3.temp.summary2$Heat.3)] <- 0
+month.3.temp.summary2$Cold.3[is.na(month.3.temp.summary2$Cold.3)] <- 0
+
+```
+### Calculate yearly environmental data
+
+```{r}
+year.temp.dis2 <- left_join(disease.prev, temp.site.data2, by = c("Site"), 
+                        relationship = "many-to-many") %>%
+  subset(Year.x < 2023 & Year.x > 2012)
+year.temp.dis2$Site <- as.factor(year.temp.dis2$Site)
+
+# select data between lag months - temp.date is less than the survey date, but greater than the 1 year lag date
+
+year.temp.dis2 <- year.temp.dis2 %>%
+  group_by(Site) %>%
+  subset(Temp.Date <= Date & Temp.Date > Date.lag)
+  
+#summarise lag data points for each survey
+
+year.temp.dis.summary2 <- year.temp.dis2 %>%
+  group_by(Site, Year.x, Date) %>%
+  summarise(Prev = mean(Prev), Temp.max.yr = max(Temp), Temp.mean.yr = mean(Temp),
+            Temp.min.yr = min(Temp))
+
+colnames(year.temp.dis.summary2)[colnames(year.temp.dis.summary2) == "Year.x"] <- "Year"
+colnames(year.temp.dis2)[colnames(year.temp.dis2) == "Year.x"] <- "Year"
+
+### Add heat stress and cold stress
+
+Heat.stress2 <- year.temp.dis2 %>%
+  group_by(Site, Year) %>%
+  subset(Temp > Max.threshold) %>%
+  count()
+
+Cold.stress2 <- year.temp.dis2 %>%
+    group_by(Site, Year) %>%
+  subset(Temp < Min.threshold) %>%
+  count()
+  
+stress2 <- left_join(Heat.stress2, Cold.stress2, 
+                    by = c("Site", "Year"))
+
+names(stress2) <-  c("Site", "Year", "Heat.yr", "Cold.yr")
+
+year.temp.dis.summary2 <- left_join(year.temp.dis.summary2, stress2,
+                                  by = c("Site", "Year"))
+
+year.temp.dis.summary2$Heat.yr[is.na(year.temp.dis.summary2$Heat.yr)] <- 0
+year.temp.dis.summary2$Cold.yr[is.na(year.temp.dis.summary2$Cold.yr)] <- 0
+```
+
+### Join all 3 data frames together, subset so prevalence data is 2014 onwards (SCTLD first noted in 2014)
+
+```{r}
+all.temp.data2 <- full_join(month.1.temp.summary2, month.3.temp.summary2, by = c("Site", "Year", "Date"))
+all.temp.data2 <- full_join(all.temp.data2, year.temp.dis.summary2, by = c("Site", "Year", "Date")) %>%
+  subset(Year > 2013) %>%
+  select(Site, Date, Year, Prev.x, 
+         Temp.max, Temp.max.3, Temp.max.yr, Temp.mean, Temp.mean.3, Temp.mean.yr,
+         Temp.min, Temp.min.3, Temp.min.yr, Heat.1, Heat.3, Heat.yr, Cold.1, Cold.3, Cold.yr)
+
+```
+### Add 2 closest site temp data to sites that had no data or that the temp data is clearly incomplete (i.e, mean annual temp > 29*C or max temp < 29*C)
+
+# If no temp data available nearby then sites omitted from analysis
+
+```{r}
+
+na.temp.data <- rbind(na.temp.data, na.temp.data2, error.data) 
+
+na.temp.data <- na.temp.data %>%
+  select(Site, Date, Year.x, Month, Day, Region, Subregion, Habitat, latDD, lonDD, 
+         Count, SCTLD, Prev, 
+         Chl.max, Chl.max.3, Chl.max.yr, Chl.mean, Chl.mean.3, Chl.mean.yr,
+         kd.max, kd.max.3,kd.max.yr, kd.mean, kd.mean.3, kd.mean.yr, 
+         par.max, par.max.3, par.max.yr, par.mean, par.mean.3, par.mean.yr)
+
+na.all.data <- left_join(na.temp.data, all.temp.data2, by = c("Site", "Date"))
+
+no.nas <- na.all.data %>% na.omit() #omit sites that have no temp data nearby - not much we can do about this
+
+colnames(no.nas)[colnames(no.nas) == "Year"] <- "Year.y"
+
+all.data <- rbind(all.data, no.nas)
+
+#write.csv(all.data, file = "Environmental Summary Data for prevalence.csv", row.names = F)
+
+```
+
+```{r}
+
+ggplot(all.data)+
+  geom_boxplot(aes(x = Year.x, y = Temp.mean.yr))+
+  facet_wrap(~Subregion)
+
+#a few obvious outliers where data is likely to missing (e.g., mean > 29*c)
+
+```
+### Check duration of temperature info per year to determine whether appropriate portion of temporal coverage to use logger
+
+```{r}
+
+temp.check <- data.frame(temp)
+colnames(temp.check)[colnames(temp.check) == "Temp.Site"] <- "Site"
+
+temp.check <- left_join(temp.check, long.dist.temp, by = "Site") %>%
+  na.omit()
+
+temp.check <- temp.check %>%
+  group_by(Site, Year) %>%
+  count()
+
+#possible loggers with insufficient data to include - if half of one year and half of next that may be fine as could be sufficient for survey time
+temp.check.qs <-  subset(temp.check, n < 300 & 
+                           Year != 2022 &
+                           Year != 2013)
+
+#sites with missing data:
+#conch deep/shallow - 2017/18, admiral 2019, BC4 2018, east sambo deep 2016, shallow 2016/17, 2018 Jaap Reef, #Sand Key deep 2016, sand key shallow 2016, smith shoal 2018, tennessee shallow 2017,
+#the maze 2016, thor 2016, two patch 2016, west washer 2018, white shoal 2016
+
+```
+
+#When doing severity - for year 2 density only count colonies larger than 4cm to avoid including recruits

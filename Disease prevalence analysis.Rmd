@@ -1,0 +1,903 @@
+---
+title: "Disease prevalence analysis"
+author: "Nick Jones"
+date: "2024-11-26"
+output: html_document
+---
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(tidyverse)
+library(lubridate)
+library(stringr)
+library(moments)
+library(vegan)
+library(randomForest)
+library(varImp)
+library(pdp)
+library(MESS)
+library(glmmTMB)
+library(DHARMa)
+library(emmeans)
+library(performance)
+library(corrplot)
+library(lattice)
+library(sjPlot)
+```
+
+### Load data
+
+```{r}
+
+data <- read.csv("C:\\Users\\nj350\\OneDrive - Nova Southeastern University\\Documents\\Grants and Funding\\2024\\DEP CPR\\Jones_Fuess\\Data\\Summary Data\\Disease prevalence and predictors.csv")
+
+```
+
+### Select data
+
+```{r}
+
+str(data)
+
+data$Site <- as.factor(data$Site)
+data$Subregion <- as.factor(data$Subregion)
+data$Region <- as.factor(data$Region)
+data$Habitat <- as.factor(data$Habitat)
+data$fYear <- as.factor(data$Year)
+
+#format date
+data$newdate <- strptime(as.character(data$Date), "%m/%d/%Y")
+data$txtdate <- format(data$newdate, "%Y-%m-%d")
+data$Date <- as.Date(data$txtdate)
+data <- dplyr::select(data, -newdate, -txtdate)
+
+#see what the max decline is per site
+max.prev <- data %>%
+  group_by(Site) %>%
+  summarise(Max.change = max(Prev))
+
+prevalence <- subset(data, Subregion == "Broward" & Year < 2017|
+                     Subregion == "Miami" & Year < 2017|
+                     Subregion == "Biscayne" & Year < 2017|
+                     Subregion == "Deerfield" & Year < 2017|
+                     Subregion == "Martin" & Year < 2017 |
+                     Subregion == "Palm Beach" & Year < 2017|
+                     Subregion == "UK" & Year == 2016|
+                     Subregion == "UK" & Year == 2017|
+                     Subregion == "UK" & Year == 2018|
+                     Subregion == "MK" & Year == 2016 |
+                     Subregion == "MK" & Year == 2017 |
+                     Subregion == "MK" & Year == 2018 |
+                     Subregion == "LK" & Year == 2017|
+                     Subregion == "LK" & Year == 2018|
+                     Subregion == "LK" & Year == 2019|
+                     Subregion == "LK" & Year == 2020|
+                     Subregion == "Marquesas" & Year == 2019|
+                     Subregion == "Marquesas" & Year == 2020|
+                     Subregion == "Marquesas" & Year == 2021|
+                     Subregion == "Marquesas-Tortugas Trans" & Year > 2018|
+                     Subregion == "DRTO" & Year > 2019)
+
+#count total number of colonies surveyed and mean prevalence
+
+print(prevalence %>%
+        summarise(Count = sum(Count), Prev = mean(Prev)))
+
+```
+
+```{r, include=FALSE}
+
+ggplot(data) +
+  geom_boxplot(aes(x = fYear, y = Prev, group = Year))+
+  facet_wrap(~Subregion)
+
+ggplot(prevalence) +
+  geom_boxplot(aes(x = fYear, y = Prev, group = Year))+
+  facet_wrap(~Subregion)
+
+#check everything is unique
+
+distinct(prevalence) #all rows unique
+
+```
+
+### Check multicollinearity
+
+```{r}
+
+all.pred <- prevalence %>%
+  select(c(, 14:47))
+
+### remove cold.1 and cold.3 as there are no days below cold threshold in the 3 months prior to any surveys
+
+all.pred <- all.pred %>%
+  select(-Cold.1, -Cold.3)
+
+#check if correlation coefficient over 90 and remove one of the collinear variables
+M <- cor(all.pred, method = "spearman") #spearman good for non-normal data with outliers
+corrplot(M, method = 'number')
+
+#remove collinear variables > 0.9: chl and kd (most max and means are collinear)
+
+non.collinear.preds <- all.pred %>%
+  select(-Chl.mean, -Chl.max.3, -Chl.mean.3, -Chl.mean.yr, -kd.max, -kd.max.3, 
+         -kd.max.yr, -kd.mean, -kd.mean.3, -kd.mean.yr, -par.mean, -Temp.min)
+
+M2 <- cor(non.collinear.preds, method = "spearman") #spearman good for non-normal data with outliers
+corrplot(M2, method = 'number')
+
+#remove collinear variables > 0.8
+
+non.collinear.preds8 <- non.collinear.preds %>%
+  select(-Chl.max.yr, -Temp.mean, -Temp.max.3, -Temp.min.3, -Heat.yr)
+
+M3 <- cor(non.collinear.preds8, method = "spearman") #spearman good for non-normal data with outliers
+corrplot(M3, method = 'number')
+```
+
+### Summarise environmental data
+
+```{r}
+
+env.summary <- non.collinear.preds8 %>%
+      summarise(mean(Chl.max), sd(Chl.max),
+                mean(par.max), sd(par.max),
+                mean(par.max.yr), sd(par.max.yr),
+                mean(par.max.3), sd(par.max.3),
+                mean(par.mean.3), sd(par.mean.3),
+                mean(par.mean.yr), sd(par.mean.yr),
+                mean(Temp.max), sd(Temp.max), 
+                mean(Temp.max.yr), sd(Temp.max.yr),
+                mean(Temp.mean.3), sd(Temp.mean.3), 
+                mean(Temp.mean.yr), sd(Temp.mean.yr),
+                mean(Temp.min.yr), sd(Temp.min.yr), 
+                mean(Heat.3), sd(Heat.3),
+                mean(Heat.1), sd(Heat.1), 
+                mean(Cold.yr), sd(Cold.yr),
+                mean(DHW), sd(DHW))
+
+#write.csv(env.summary, "Disease prevalence environment summary update.csv", row.names = F)
+
+```
+
+
+##### Many collinear variables removed- chl and kd correlated at all stages and therefore only chl.max selected, par.max and par.mean highly correlated therefore par mean removed,Temp.min adn temp mean (and min.3, mean.3) collinear and therefore removed, heat.3 and heat.yr collinear
+
+### Random Forest analysis
+
+```{r}
+
+set.seed(1985)
+
+forest.1 <- randomForest(Prev ~ Temp.max + Temp.max.yr + Temp.mean.3 +  Temp.mean.yr+ Temp.min.yr +   Heat.1 + Heat.3 + Cold.yr + DHW+ 
+                           Chl.max + 
+          par.max + par.max.3 + par.max.yr + par.mean.3 + par.mean.yr,
+                         data = prevalence, importance = T,
+                         replace = T, ntree = 1000)
+
+plot(forest.1) #displays cross validation error rate against the number of trees to assess whether the forest is reliable
+print(forest.1) #not explaining loads - R2 = 9.61
+
+round(importance(forest.1),2)
+
+#disease prevalence predictions of the random forest at each site based upon model
+p.rf <- predict(forest.1, newdata=prevalence)
+
+#calculate the root mean squared error using the out of bag predictions- how far predicted values are from observed values in the regression analysis (how concentrated the data are around line of best fit)
+#summarises how different the fitted predictions are with the actual data, quantiles and extremes are - rpp cntains each data point comparison
+
+summary(r.rpp <- prevalence$Prev - p.rf) #mean is good and quantiles are good, extremes off, low disease is overestimated, high disease is underestimated
+
+rmse.rf <- sqrt(sum(r.rpp^2)/length(r.rpp)) #sqrt of the sum of squareds/length = distance between actual and predicted values = 0.056 average 5% disease off
+
+summary(prevalence$Prev)
+summary(p.rf) #model is more conservative - lower values quite a way off, mean and median good
+
+#Plot predicted vs actual values
+ggplot(prevalence, aes(x = Prev*100, y = p.rf*100)) +
+         geom_point() +
+  geom_abline()+
+         labs(x = "Actual", y = "Fitted")+
+         scale_y_continuous(limits = c(0,100))+
+         scale_x_continuous(limits = c(0,100)) #actually looks pretty good, underestimates mortality at low values
+
+set.seed(2509)
+forest.2 <- randomForest(Prev ~ Temp.max + Temp.max.yr + Temp.mean.3 +  Temp.mean.yr+ Temp.min.yr +   Heat.1 + Heat.3 + Cold.yr + DHW+ 
+                           Chl.max + 
+          par.max + par.max.3 + par.max.yr + par.mean.3 + par.mean.yr,
+                         data = prevalence, importance = T,
+                         replace = T, ntree = 1000)
+
+round(importance(forest.2),2)
+print(forest.2) #9.77
+
+#predicted values using original data
+p.rf2 <- predict(forest.2, newdata=prevalence)
+
+#summary of actual values vs predicted values
+summary(r.rpp <- prevalence$Prev - p.rf)
+
+ggplot(prevalence, aes(x = Prev*100, y = p.rf2*100)) +
+         geom_point() +
+  geom_abline()+
+         labs(x = "Actual", y = "Fitted")+
+         scale_y_continuous(limits = c(0,100))+
+         scale_x_continuous(limits = c(0,100)) #generally underestimates disease. some zeroes where you'd expect disease (likely timing related) and not good at estimating high disease prevalence
+
+```
+
+### Extract Variable Importance
+
+```{r}
+
+#extracts variable importance
+imp1 <- as.data.frame(round(importance(forest.1), 2)) #extracts variable importance
+imp1$Var.Names <- row.names(imp1)
+imp2 <- as.data.frame(round(importance(forest.2), 2))
+imp2$Var.Names <- row.names(imp2)
+importance <- full_join(imp1, imp2, by = "Var.Names") #joins var importance from both models
+names(importance) <- c("Imp1", "Node.1", "Var.Names", "Imp2", "Node.2")
+importance$Imp <- (importance$Imp1+importance$Imp2)/2
+importance.order <- importance[order(-importance$Imp),] #orders variable importance 
+cumsumbinning(importance.order$Imp, threshold = (sum(importance$Imp)*0.75), cutwhenpassed = T) #use first 10 variables
+#looks at cutoffs at 75% total variable importance explained (e.g. vars with a 1 are in the top 75%, 2 and above are less important)
+importance.order
+mean(forest.1$mse) 
+sum(importance$Imp)
+
+#so R2 not high but we're looking to identify the most important variables
+
+ggplot(importance, aes(x=Var.Names,  y=Imp)) +
+  geom_segment(aes(x=reorder(Var.Names,Imp), xend=Var.Names, y=0, yend=Imp), color="grey") +
+  geom_point(aes(color=Imp), size = 5) +
+  labs(y = bquote("%IncMSE"))+
+  theme_light() +
+  coord_flip()+
+  theme_classic()+
+  theme(axis.text.y = element_text(size = 12, colour = "black"), 
+        axis.title.y = element_blank(), 
+        axis.text.x = element_text(size = 12, colour = "black"), 
+        axis.title.x = element_text(size = 14),
+        axis.line = element_line(linewidth = 1), 
+        axis.ticks = element_blank(),legend.position="")+
+  scale_color_continuous(type= "viridis") 
+
+```
+### Trim model to improve fit
+
+```{r}
+
+set.seed(25091985)
+
+forest.3 <- randomForest(Prev ~ Temp.max + Temp.mean.3 +  Temp.mean.yr+ Temp.max.yr + Chl.max + par.max + par.max.3 + par.max.yr + par.mean.3,
+                         data = prevalence, importance = T,
+                         replace = T, ntree = 1000)
+
+round(importance(forest.3),2)
+print(forest.3) #10.79 - improved var explained
+
+#predicted values using original data
+p.rf3 <- predict(forest.3, newdata=prevalence)
+
+#summary of actual values vs predicted values
+summary(r.rpp <- prevalence$Prev - p.rf3)
+
+summary(p.rf3)
+
+ggplot(prevalence, aes(x = Prev*100, y = p.rf3*100)) +
+         geom_point() +
+  geom_abline()+
+         labs(x = "Actual", y = "Fitted")+
+         scale_y_continuous(limits = c(0,100))+
+         scale_x_continuous(limits = c(0,100))
+
+#generally underestimates disease. some zeroes where you'd expect disease (likely timing related) and not good at estimating high disease prevalence
+
+```
+
+```{r}
+
+imp3 <- as.data.frame(round(importance(forest.3), 2))
+imp3$Var.Names <- row.names(imp3)
+names(imp3) <- c("Imp", "Node.3", "Var.Names")
+
+ggplot(imp3, aes(x=Var.Names,  y=Imp)) +
+  geom_segment(aes(x=reorder(Var.Names,Imp), xend=Var.Names, y=0, yend=Imp), color="grey") +
+  geom_point(aes(color=Imp), size = 5) +
+  labs(y = bquote("%IncMSE"))+
+  theme_light() +
+  coord_flip()+
+  theme_classic()+
+  theme(axis.text.y = element_text(size = 12, colour = "black"), 
+        axis.title.y = element_blank(), 
+        axis.text.x = element_text(size = 12, colour = "black"), 
+        axis.title.x = element_text(size = 14),
+        axis.line = element_line(linewidth = 1), 
+        axis.ticks = element_blank(),legend.position="")+
+  scale_color_continuous(type= "viridis")
+
+```
+#### Appears temp.max.yr and par.max.3 not accounting for much - remove
+
+```{r}
+
+set.seed(26091957)
+
+forest.4 <- randomForest(Prev ~ Temp.max + Temp.mean.3 +  Temp.mean.yr + Chl.max + par.max +  par.max.yr + par.mean.3,
+                         data = prevalence, importance = T,
+                         replace = T, ntree = 1000)
+
+round(importance(forest.4),2)
+print(forest.4) #11.29
+
+```
+
+
+```{r}
+imp4 <- as.data.frame(round(importance(forest.4), 2))
+imp4$Var.Names <- row.names(imp4)
+names(imp4) <- c("Imp", "Node.3", "Var.Names")
+
+ggplot(imp4, aes(x=Var.Names,  y=Imp)) +
+  geom_segment(aes(x=reorder(Var.Names,Imp), xend=Var.Names, y=0, yend=Imp), color="grey") +
+  geom_point(aes(color=Imp), size = 5) +
+  labs(y = bquote("%IncMSE"))+
+  theme_light() +
+  coord_flip()+
+  theme_classic()+
+  theme(axis.text.y = element_text(size = 12, colour = "black"), 
+        axis.title.y = element_blank(), 
+        axis.text.x = element_text(size = 12, colour = "black"), 
+        axis.title.x = element_text(size = 14),
+        axis.line = element_line(linewidth = 1), 
+        axis.ticks = element_blank(),legend.position="")+
+  scale_color_continuous(type= "viridis")
+
+```
+
+### Try removing Temp.mean.yr and inspect model fit
+```{r}
+
+set.seed(09122024)
+
+forest.6 <- randomForest(Prev ~ Temp.max + Temp.mean.3 + Chl.max + par.max + par.max.yr + par.mean.3,
+                         data = prevalence, importance = T,
+                         replace = T, ntree = 1000)
+
+round(importance(forest.6),2)
+print(forest.6) #10.03
+
+#model a bit lower var explained but residuals the same so model no worse
+```
+```{r}
+
+imp6 <- as.data.frame(round(importance(forest.6), 2))
+imp6$Var.Names <- row.names(imp6)
+names(imp6) <- c("Imp", "Node.3", "Var.Names")
+
+ggplot(imp6, aes(x=Var.Names,  y=Imp)) +
+  geom_segment(aes(x=reorder(Var.Names,Imp), xend=Var.Names, y=0, yend=Imp), color="grey") +
+  geom_point(aes(color=Imp), size = 5) +
+  labs(y = bquote("%IncMSE"))+
+  theme_light() +
+  coord_flip()+
+  theme_classic()+
+  theme(axis.text.y = element_text(size = 12, colour = "black"), 
+        axis.title.y = element_blank(), 
+        axis.text.x = element_text(size = 12, colour = "black"), 
+        axis.title.x = element_text(size = 14),
+        axis.line = element_line(linewidth = 1), 
+        axis.ticks = element_blank(),legend.position="")+
+  scale_color_continuous(type= "viridis")
+
+```
+### Extract the main predictors and look at their relationship with disease prevalence
+
+```{r}
+
+prev.temp.max <- forest.6 %>%  
+  partial(pred.var = "Temp.max", plot.engine = "ggplot2") %>%
+  plotPartial(smooth = TRUE, lwd = 2, ylab = expression(Disease.Probability))
+ # disease.prev declines when max temp > 30
+prev.temp.max
+
+prev.par.max <- forest.6 %>%  
+  partial(pred.var = "par.max", plot.engine = "ggplot2") %>%
+  plotPartial(smooth = TRUE, lwd = 2, ylab = expression(Disease.Probability))
+ # increases marginally with max par
+prev.par.max 
+
+prev.temp.mean3 <- forest.6 %>% 
+  partial(pred.var = "Temp.mean.3", plot.engine = "ggplot2") %>%
+  plotPartial(smooth = TRUE, lwd = 2, ylab = expression(Disease.Probability))
+ # declines with mean temp
+prev.temp.mean3
+
+prev.chl.max <- forest.6 %>%  
+  partial(pred.var = "Chl.max", plot.engine = "ggplot2") %>%
+  plotPartial(smooth = TRUE, lwd = 2, ylab = expression(Disease.Probability))
+ # disease prev increases steeply when chl.max > 25
+prev.chl.max
+
+prev.par.maxyr <- forest.6 %>%  
+  partial(pred.var = "par.max.yr", plot.engine = "ggplot2") %>%
+  plotPartial(smooth = TRUE, lwd = 2, ylab = expression(Disease.Probability))
+ # highest at mean par.max3 - use quadratic?
+prev.par.maxyr
+
+prev.par.mean3 <- forest.6 %>%  
+  partial(pred.var = "par.mean.3", plot.engine = "ggplot2") %>%
+  plotPartial(smooth = TRUE, lwd = 2, ylab = expression(Disease.Probability))
+ # highest at mean par.mean3 - use quadratic?
+prev.par.mean3
+
+```
+
+### GLMM - Temp.max, par.max, Temp.mean.3, Chl.max, par.max.yr, par.mean.3
+##### fit subregion nested within year as random effect to incorporate temporal component/likely similarity based on whether disease is or isn't in the area
+
+##### Weight prevalence by number of colonies
+
+```{r}
+
+hist(prevalence$Prev) #massive positive skew in data, maybe fit with betabinomial - check dispersion at end
+summary(prevalence$Prev) #median value is zero
+
+prevalence$sub.yr <- as.factor(paste(prevalence$Subregion,"_",prevalence$Year))
+
+#only include interactions that are meaningful
+model.full <- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.max.yr + par.mean.3 +
+                    Temp.max:par.max + Temp.max:Chl.max + Temp.max:par.max.yr + Temp.max:par.mean.3 +
+                    par.max:Chl.max + par.max:Temp.mean.3 + Temp.mean.3:Chl.max + Temp.mean.3:par.max.yr + Temp.mean.3:par.mean.3+
+                    Chl.max:par.max.yr + Chl.max:par.mean.3 + (1|sub.yr),
+                  data = prevalence, family = binomial, weights = Count)
+
+summary(model.full)
+
+sims <- simulateResiduals(model.full) #briefly assess full model fit, basically checking whether family appears a good fit
+
+plot(sims)
+
+```
+
+### Now do model selection
+
+Start removing non-significant interactions, try to keep main effects as random forest suggests important unless impacts model fit/validation
+
+```{r}
+
+#remove temp.max:par.max.yr
+
+Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.max.yr + par.mean.3 +
+                    Temp.max:par.max + Temp.max:Chl.max + Temp.max:par.max.yr + Temp.max:par.mean.3 +
+                    par.max:Chl.max + par.max:Temp.mean.3 + Temp.mean.3:Chl.max + Temp.mean.3:par.max.yr + Temp.mean.3:par.mean.3+
+                    Chl.max:par.max.yr + Chl.max:par.mean.3 + (1|sub.yr)
+
+
+model.1 <- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.max.yr + par.mean.3 +
+                    Temp.max:par.max + Temp.max:Chl.max + Temp.max:par.mean.3 +
+                    par.max:Chl.max + par.max:Temp.mean.3 + Temp.mean.3:Chl.max + Temp.mean.3:par.max.yr +
+                    Chl.max:par.max.yr + Chl.max:par.mean.3 + (1|sub.yr),
+                  data = prevalence, family = binomial, weights = Count)
+
+summary(model.1)
+
+#remove Chl.max:par.max.yr
+
+model.2<- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.max.yr + par.mean.3 +
+                    Temp.max:par.max + Temp.max:Chl.max + Temp.max:par.mean.3 +
+                    par.max:Chl.max + par.max:Temp.mean.3 + Temp.mean.3:Chl.max + Temp.mean.3:par.max.yr + Chl.max:par.mean.3 + (1|sub.yr),
+                  data = prevalence, family = binomial, weights = Count)
+
+summary(model.2)
+
+#remove temp.mean.3:chl.max
+
+model.3<- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.max.yr + par.mean.3 +
+                    Temp.max:par.max + Temp.max:Chl.max + Temp.max:par.mean.3 +
+                    par.max:Chl.max + par.max:Temp.mean.3 + Temp.mean.3:par.max.yr + Chl.max:par.mean.3 + (1|sub.yr),
+                  data = prevalence, family = binomial, weights = Count)
+
+summary(model.3)
+
+#remove par.max:Temp.mean.3
+
+model.4<- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.max.yr + par.mean.3 +
+                    Temp.max:par.max + Temp.max:Chl.max + 
+                    par.max:Chl.max + Temp.max:par.mean.3 + Temp.mean.3:par.max.yr + Chl.max:par.mean.3 + (1|sub.yr),
+                  data = prevalence, family = binomial, weights = Count)
+
+summary(model.4)
+
+#remove par.max:Chl.max
+
+model.5 <- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.max.yr + par.mean.3 +
+                    Temp.max:par.max + Temp.max:Chl.max + 
+                    Temp.max:par.mean.3 + Temp.mean.3:par.max.yr + Chl.max:par.mean.3 + (1|sub.yr),
+                  data = prevalence, family = binomial, weights = Count)
+
+summary(model.5)
+
+#remove Temp.max:par.mean.3
+
+model.6<- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.max.yr + par.mean.3 +
+                    Temp.max:Chl.max + 
+                    Temp.max:par.max + Temp.mean.3:par.max.yr + Chl.max:par.mean.3 + (1|sub.yr),
+                  data = prevalence, family = binomial, weights = Count)
+
+summary(model.6)
+
+#remove Temp.max:par.max
+
+model.7 <- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.max.yr + par.mean.3 +
+                    Temp.max:Chl.max + Temp.mean.3:par.max.yr + Chl.max:par.mean.3 + (1|sub.yr),
+                  data = prevalence, family = binomial, weights = Count)
+
+
+summary(model.7)
+
+#remove Temp.mean.3:par.max.yr
+model.8 <- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.max.yr + par.mean.3 +
+                    Temp.max:Chl.max + 
+                    Chl.max:par.mean.3 + (1|sub.yr),
+                  data = prevalence, family = binomial, weights = Count)
+
+
+summary(model.8)
+
+#par max yr and par max quite similar predictors, check to see if simplify by removing par.max.yr improves AIC and/or model fit. Other main effects should stay as either having very strong effect or are part of an interaction with a very strong effect
+
+model.9 <- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.mean.3 +
+                    Temp.max:Chl.max + 
+                    Chl.max:par.mean.3 + (1|sub.yr),
+                  data = prevalence, family = binomial, weights = Count)
+
+summary(model.9)
+
+AIC(model.8, model.9) #model 8 best
+
+```
+
+### Model validation
+
+```{r}
+
+summary(model.8)
+
+sims <- simulateResiduals(model.8, n = 1000)
+
+plot(sims) #some heterogeneity in residuals
+testZeroInflation(sims) #looks good
+testDispersion(sims) #looks good
+testUniformity(sims) #looks good
+testOutliers(sims) #looks good
+
+```
+
+```{r, include=FALSE}
+
+plotResiduals(sims, prevalence$Temp.max) #some heterogeneity
+plotResiduals(sims, prevalence$Chl.max) #fine
+plotResiduals(sims, prevalence$par.max) #fine
+plotResiduals(sims, prevalence$par.mean.3) #some slight heterogeneity
+plotResiduals(sims, prevalence$Temp.mean.3) #some slight heterogeneity
+plotResiduals(sims, prevalence$par.max.yr) #some heterogeneity in all phases and not converging brilliantly, remove and check again
+
+# slight heterogeneity in max temp, temp.mean.3 and par.mean.3
+
+```
+Evidence of heterogeneity of variance in model fit of model 8, see if simplified model improves fit
+
+### Model validation
+
+```{r}
+
+summary(model.9)
+
+sims <- simulateResiduals(model.9, n = 1000)
+
+plot(sims) #looks better all round
+testZeroInflation(sims) #looks good
+testDispersion(sims) #looks good
+testUniformity(sims) #looks good
+testOutliers(sims) #looks good
+
+plotResiduals(sims, prevalence$Temp.max) #some heterogeneity
+plotResiduals(sims, prevalence$Chl.max) #fine
+plotResiduals(sims, prevalence$par.max) #fine
+plotResiduals(sims, prevalence$par.mean.3) #fine
+plotResiduals(sims, prevalence$Temp.mean.3) #some slight heterogeneity
+
+#resids look better overall when removing par.max.yr and already have par.max so keep model 9
+```
+Model 9 has no heterogeneity and other issues are pretty minor. Continue with this model as predictive model
+
+
+```{r}
+#check collinearity of main effects
+
+model.9.co <- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.mean.3 +
+                    (1|sub.yr),
+                  data = prevalence, family = binomial, weights = Count)
+
+check_collinearity(model.9.co) #interaction terms collinear, could centre but otherwise not much can be done
+
+summary(model.9.co)
+
+prevalence %>% select(Temp.max, Chl.max) %>%
+  mutate(int = Temp.max*Chl.max) %>%
+  cor()
+
+prevalence %>% select(Chl.max, par.mean.3) %>%
+  mutate(int = Chl.max*par.mean.3) %>%
+  cor()
+
+#the Temp.max-Chl.max, Chl.max-par.mean.3 correlations aren't very strong so suggest fine
+#see https://biol607.github.io/lab/complex_linear_models.html
+
+#check simplifying this model anyway
+
+```
+
+### See if we can simplify model by comparing AIC- remove each interaction
+
+```{r}
+
+model.9 <- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.mean.3 +
+                    Temp.max:Chl.max + 
+                    Chl.max:par.mean.3 + (1|sub.yr),
+                  data = prevalence, family = binomial, weights = Count)
+
+summary(model.9)
+
+#remove Chl.max:par.mean.3
+model.10 <- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.mean.3 +
+                    Temp.max:Chl.max + (1|sub.yr),
+                  data = prevalence, family = binomial, weights = Count)
+
+summary(model.10)
+
+#remove Temp.max:chl.max
+model.11 <- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.mean.3 +
+                    Chl.max:par.mean.3 + (1|sub.yr),
+                  data = prevalence, family = binomial, weights = Count)
+summary(model.11)
+
+#remove all interactions
+model.12 <- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.mean.3 +
+                    (1|sub.yr),
+                  data = prevalence, family = binomial, weights = Count)
+
+summary(model.12)
+
+AIC(model.9, model.10, model.11, model.12)
+
+#reduced models not as good, leave par.max in as marginal in model.9
+
+```
+
+# Fitted model summaries, Predictions and plotting
+
+```{r}
+
+fitted.model <- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.mean.3 +
+                    Temp.max:Chl.max + 
+                    Chl.max:par.mean.3 + (1|sub.yr),
+                  data = prevalence, family = binomial, weights = Count)
+
+summary(fitted.model)
+
+r2(fitted.model) 
+#conditional model very good (0.7), basically timing of the pathogen entering huge. 
+#marginal accounts for ~10%, similar to random forest
+
+#see if can identify when the interaction changes occur
+summary(prevalence$Temp.max)
+summary(prevalence$Chl.max)
+summary(prevalence$par.mean.3)
+
+```
+### Estimates - Convert logit coefficient to odds ratio and probability
+
+```{r}
+
+#max.temp
+exp(0.700616) # odds ratio, each unit change = change in odds ratio
+exp(0.700616)/(1+exp(0.700616)) #probability actually a bit less intuitive
+
+#par.max
+exp(0.035188)/(1+exp(0.035188))
+exp(0.035188)
+
+#temp.mean.3 - negative so would be divided by 1 to get probability of decrease
+1/(exp(-0.423842)/(1+exp(-0.423842))) 
+1/(exp(-0.423842))
+
+#par.mean.3 - negative so would be divided by 1 to get probability of decrease
+1/(exp(-0.243504)/(1+exp(-0.243504)))
+1/(exp(-0.243504))
+
+#raw estimates don't make much sense for interactions so plot below, but still
+#temp.max*chl.max
+1/(exp(-0.101355)/(1+exp(-0.101355)))
+
+#calculate trends on logit scale at various intervals (e.g., mean, below and above)
+emtrends(fitted.model, ~ Chl.max, var="Temp.max", at=list(Chl.max=c(0,0.5,1.5,2.5, 3, 3.5,4, 6, 6.5, 7, 10, 12, 20, 43)))
+
+#not different to zero above 3, becomes negative around 7
+#convert to odds ratios
+
+#between zero and three which is when becomes no dif to zero change with temp
+exp(0.7006)
+exp(0.6492)
+exp(0.55)
+exp(0.44)
+exp(0.39)
+
+#odds ratios between 2 and 1.48 (basically 50-100% increase in disease prob with each increase temp)
+
+emtrends(fitted.model, ~ par.mean.3, var="Chl.max", at=list(par.mean.3=c(40, 45, 49, 50, 52, 55, 60)))
+
+#Chl.max:par.mean.3
+exp(0.043197)/(1+exp(0.043197))
+
+#50 PAR
+1/(exp(-0.1468)/(1+exp(-0.1468)))
+
+#45 PAR
+1/(exp(-0.3628)/(1+exp(-0.3628)))
+
+#55 PAR
+exp(0.0692)/(1+exp(0.0692))
+
+```
+
+### Visualise this
+
+```{r}
+
+#extract model predictions and plot interaction
+pred.mod <- predict(fitted.model, type = "response")
+pred.df <- data.frame(prevalence, pred.mod) #some conditions where model predicts there would be disease, there is none
+
+#to make the interaction plot using "interactions", need to remove weights prior to calculating. Use model predictions.
+#essentially makes a predictive model which is no longer restricted by # of colonies
+
+int.model <- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.mean.3 +
+                    Temp.max:Chl.max + 
+                    Chl.max:par.mean.3 + (1|sub.yr),
+                  data = pred.df, family = binomial)
+
+```
+
+### Temp:Chl.max
+
+```{r}
+
+mean(prevalence$Chl.max)
+sd(prevalence$Chl.max)
+
+#need to fit from modelled predictions
+interact.fig <- interactions::interact_plot(int.model, 
+                            pred = Temp.max, modx = Chl.max, 
+                            data = pred.df, legend.main = bquote('Chlorophyll-a concentration (max)'), modx.values = c(0, 3.4, 8.7), modx.labels = c("0 (-1 SD)","3.4 (mean)", "8.7 (+1 SD)"))+
+  theme_classic()+
+  theme(legend.position = c(0.74,0.85),
+        legend.text = element_text(size = 10, colour = "black"),
+      legend.title = element_text(size = 12, colour = "black"),
+        axis.title.y = element_text(size = 14, colour = "black"),
+        axis.text.y = element_text(size = 12, hjust = 1, colour = "black"),  
+        axis.text.x = element_text(size = 12, hjust = 1, colour = "black"),
+        axis.title.x = element_text(size = 14, colour = "black"),
+        axis.line = element_line(colour = "black", linewidth = 1), 
+        panel.border =  element_rect(size = 1, colour = "black", fill = NA),
+        panel.grid.major = element_blank(), 
+        panel.grid.minor = element_blank(), 
+        strip.background = element_blank(),
+        strip.text = element_text(size = 12),
+        panel.background = element_blank())+
+    labs(y = bquote('Disease Probability'), x = bquote('Maximum Temperature (°c)'))
+
+interact.fig
+
+#ggsave(interact.fig, file = "Max temp vs Max Chl interaction.png")
+
+```
+Out of interest I did try removing the highest chl-a values (>12) which appear as outliers in boxplot. The interactive effect of temp.max:chl.max is even stronger. Preference is to leave all data in though so kept original model
+
+### Chl.max:par.mean.3
+
+```{r}
+
+summary(prevalence$par.mean.3)
+mean(prevalence$par.mean.3)
+sd(prevalence$par.mean.3)
+
+emtrends(fitted.model, ~ par.mean.3, var="Chl.max", at=list(par.mean.3=c(40, 49, 52, 55, 60)))
+
+#suggests declining disease with chlorophyll until very high PAR levels
+interact.fig2 <- interactions::interact_plot(int.model,
+                            pred = Chl.max, modx = par.mean.3, 
+                            data = pred.df, legend.main = "Mean PAR (3 months)",
+                            modx.values = c(49, 52, 55),
+                            modx.labels = c("49 (-1 SD)", "52 (mean)", "55 (+1 SD)"))+
+                                theme_classic()+
+  theme(legend.position = c(0.2,0.85),
+        legend.text = element_text(size = 10, colour = "black"),
+      legend.title = element_text(size = 12, colour = "black"),
+        axis.title.y = element_text(size = 14, colour = "black"),
+        axis.text.y = element_text(size = 12, hjust = 1, colour = "black"),  
+        axis.text.x = element_text(size = 12, hjust = 1, colour = "black"),
+        axis.title.x = element_text(size = 14, colour = "black"),
+        axis.line = element_line(colour = "black", linewidth = 1), 
+        panel.border =  element_rect(size = 1, colour = "black", fill = NA),
+        panel.grid.major = element_blank(), 
+        panel.grid.minor = element_blank(), 
+        strip.background = element_blank(),
+        strip.text = element_text(size = 12),
+        panel.background = element_blank())+
+    labs(y = bquote('Disease Probability'), x = bquote('Chlorophyll-a concentration'~ ('mg'~ m^-3)))+
+  scale_x_continuous(limits = c(0, 20))+
+  scale_y_continuous(limits = c(0, 0.12), labels = c(0, 0.02, 0.04, 0.06, 0.08, 0.10))
+
+interact.fig2
+
+#ggsave(interact.fig2, file = "Max Chl vs mean 3 month par interaction.png")
+
+```
+### Two interaction plot
+
+```{r}
+library(gridExtra)
+
+interaction.figure <-  gridExtra::grid.arrange(interact.fig + labs(tag = "a"), 
+                                               interact.fig2 + labs(tag = "b"), nrow = 1)
+
+#ggsave(interaction.figure, file = "Disease susceptibility interactions.png", 
+#       width = 12, height = 6, dpi = 300)
+
+```
+
+
+### Forest plot of model - on odds ratio or probability scales if useful in supplementary
+
+```{r}
+summary(fitted.model)
+
+
+plot_model(fitted.model, sort.est = T, type = "std", vline.color = "red")+
+  theme(legend.position = c(0.15,0.2),
+        legend.text = element_text(size = 8, colour = "black"),
+      legend.title = element_text(size = 10, colour = "black"),
+        axis.title.y = element_text(size = 12, colour = "black"),
+        axis.text.y = element_text(size = 10, hjust = 1, colour = "black"),  
+        axis.text.x = element_text(size = 10, hjust = 1, colour = "black"),
+        axis.title.x = element_text(size = 12, colour = "black"),
+        axis.line = element_line(colour = "black", size = 0.5), 
+        panel.border =  element_rect(size = 0.5, colour = "black", fill = NA),
+        panel.grid.major = element_blank(), 
+        panel.grid.minor = element_blank(), 
+        strip.background = element_blank(),
+        strip.text = element_text(size = 12),
+        panel.background = element_blank())
+
+# probabilities rather than logit
+
+plot_model(fitted.model, sort.est = T, type = "est", transform = "plogis", vline.color = "red")+
+  theme(legend.position = c(0.15,0.2),
+        legend.text = element_text(size = 8, colour = "black"),
+      legend.title = element_text(size = 10, colour = "black"),
+        axis.title.y = element_text(size = 12, colour = "black"),
+        axis.text.y = element_text(size = 10, hjust = 1, colour = "black"),  
+        axis.text.x = element_text(size = 10, hjust = 1, colour = "black"),
+        axis.title.x = element_text(size = 12, colour = "black"),
+        axis.line = element_line(colour = "black", size = 0.5), 
+        panel.border =  element_rect(size = 0.5, colour = "black", fill = NA),
+        panel.grid.major = element_blank(), 
+        panel.grid.minor = element_blank(), 
+        strip.background = element_blank(),
+        strip.text = element_text(size = 12),
+        panel.background = element_blank())
+
+```
