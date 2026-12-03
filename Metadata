@@ -1,0 +1,93 @@
+Disease prevalence and predictors
+
+Site = Survey site
+Date = Survey Date
+Year = Survey Year
+Month = Survey Month
+Day = Survey Day
+Region = Survey Region (FK = FLorida Keys, DRTO = Dry Tortugas, ECA = Kristin Jacobs Coral Aquatic Preserve, Marquesas = Marquesas)
+Subregion = Survey subregion all full names corresond to locations noted in paper. Abbreviations: UK = Upper Keys, MK = Middle Keys, LK = Lower Keys, DRTO = Dry Tortugas, Marquesas-Tortugas trans = Transition zone between Marquesas and Dry Tortugas
+Habitat = Survey habitat as per the florida unified reef map (e.g, CONT_HR = high relief contiguous reef, ISOL_LR = low relief isolated patch reef) or those defined in Jones et al. 2022 https://doi.org/10.1007/s00338-022-02313-z (e.g., P = Patch reef, OD = deep forereef, OS = shallow forereef) 
+latDD = latitude in decimal degrees
+lonDD = longitude in decimal degrees
+Count = Montastraea cavernosa colony abundance within survey
+SCTLD = Abundance of Montastraea cavernosa colonies with active SCTLD
+Prev = SCTLD prevalence (SCTLD/Count)
+Chl.max = Maximum chlorophyll-a concentration (mg/m3) in the month prior to survey 
+Chl.max.3 = Maximum chlorophyll-a concentration (mg/m3) in the three months prior to survey 
+Chl.max.yr = Maximum chlorophyll-a concentration (mg/m3) in the year prior to survey
+Chl.mean = Mean chlorophyll-a concentration (mg/m3) in the month prior to survey 
+Chl.mean.3 = Mean chlorophyll-a concentration (mg/m3) in the three months prior to survey 
+Chl.mean.yr = Mean chlorophyll-a concentration (mg/m3) in the year prior to survey
+kd.max = Maximum diffuse attenuation coefficient as kD490 (m-1) in the month prior to survey
+kd.max.3 = Maximum diffuse attenuation coefficient as kD490 (m-1) in the three months prior to survey 
+kd.max.yr = Maximum diffuse attenuation coefficient as kD490 (m-1) in the year prior to survey
+kd.mean = Mean diffuse attenuation coefficient as kD490 (m-1) in the month prior to survey
+kd.mean.3 = Mean diffuse attenuation coefficient as kD490 (m-1) in the three months prior to survey 
+kd.mean.yr = Mean diffuse attenuation coefficient as kD490 (m-1) in the year prior to survey
+par.max = Maximum photosynthetically active radiation (PAR) (einstein m-2 s-1) in the month prior to survey
+par.max.3 = Maximum photosynthetically active radiation (PAR) (einstein m-2 s-1) in the three months prior to survey 
+par.max.yr = Maximum photosynthetically active radiation (PAR) (einstein m-2 s-1) in the year prior to survey
+par.mean = Mean photosynthetically active radiation (PAR) (einstein m-2 s-1) in the month prior to survey
+par.mean.3 = Mean photosynthetically active radiation (PAR) (einstein m-2 s-1) in the three months prior to survey 
+par.mean.yr = Mean photosynthetically active radiation (PAR) (einstein m-2 s-1) in the year prior to survey
+Temp.max = Maximum temperature (* C) in the month prior to survey
+Temp.max.3 = Maximum temperature (* C) in the three months prior to survey 
+Temp.max.yr = Maximum temperature (* C) in the year prior to survey
+Temp.mean = Mean temperature (* C) in the month prior to survey
+Temp.mean.3 = Mean temperature (* C) in the three months prior to survey 
+Temp.mean.yr = Mean temperature (* C) in the year prior to survey
+Temp.min = Minimum temperature (* C) in the month prior to survey
+Temp.min.3 = Minimum temperature (* C) in the three months prior to survey 
+Temp.min.yr = Minimum temperature (* C) in the year prior to survey
+Heat.1 = Number of days above bleaching threshold in the month prior to survey (see Jones et al. 2020 for calculations https://doi.org/10.1007/s00338-020-01994-8)
+Heat.3 = Number of days above bleaching threshold in the three months prior to survey  (see Jones et al. 2020 for calculations https://doi.org/10.1007/s00338-020-01994-8)
+Heat.yr = Number of days above bleaching threshold in the year prior to survey (see Jones et al. 2020 for calculations https://doi.org/10.1007/s00338-020-01994-8)
+Cold.1 = Number of days below cold stress threshold in the month prior to survey (see Jones et al. 2020 for calculations https://doi.org/10.1007/s00338-020-01994-8)
+Cold.3  = Number of days below cold stress threshold in the three months prior to survey  (see Jones et al. 2020 for calculations https://doi.org/10.1007/s00338-020-01994-8)
+Cold.yr = Number of days below cold stress threshold in the year prior to survey (see Jones et al. 2020 for calculations https://doi.org/10.1007/s00338-020-01994-8)
+DHW = Degree heating weeks
+
+Disease severity and predictors
+
+Site = Survey site
+Date = Survey Date
+Year = Survey Year
+Month = Survey Month
+Day = Survey Day
+Region = Survey Region (FK = FLorida Keys, DRTO = Dry Tortugas, ECA = Kristin Jacobs Coral Aquatic Preserve, Marquesas = Marquesas)
+Subregion = Survey subregion all full names corresond to locations noted in paper. Abbreviations: UK = Upper Keys, MK = Middle Keys, LK = Lower Keys, DRTO = Dry Tortugas, Marquesas-Tortugas trans = Transition zone between Marquesas and Dry Tortugas
+Habitat = Survey habitat as per the florida unified reef map (e.g, CONT_HR = high relief contiguous reef, ISOL_LR = low relief isolated patch reef) or those defined in Jones et al. 2022 https://doi.org/10.1007/s00338-022-02313-z (e.g., P = Patch reef, OD = deep forereef, OS = shallow forereef) 
+latDD = latitude in decimal degrees
+lonDD = longitude in decimal degrees
+Count = Montastraea cavernosa colony abundance the year of the survey
+Count.2 = Montastraea cavernosa colony abundance two years prior to the survey (used to calculate proportional change and used to weight proportion dead in binomial GLM)
+Max = Maximum Montastraea cavernosa colony abundance at the site
+SCTLD = Abundance of Montastraea cavernosa colonies with active SCTLD
+Prev = SCTLD prevalence (SCTLD/Count)
+Rel.change.2 = Relative change in Montastraea cavernosa abundance in the 2 years following SCTLD emergence in the subregion (used in random forest models of disease severity)
+Chl.max = Maximum chlorophyll-a concentration (mg/m3) during the 2 year target period
+Chl.max.prior = Maximum chlorophyll-a concentration (mg/m3) in the year prior to the 2 year target period
+Chl.mean = Mean chlorophyll-a concentration (mg/m3) during the 2 year target period
+Chl.mean.prior = Mean chlorophyll-a concentration (mg/m3) in the year prior to the 2 year target period
+kd.max = Maximum diffuse attenuation coefficient as kD490 (m-1) during the 2 year target period
+kd.max.prior = Maximum diffuse attenuation coefficient as kD490 (m-1) in the year prior to the 2 year target period
+kd.mean = Mean diffuse attenuation coefficient as kD490 (m-1) during the 2 year target period
+kd.mean.prior = Mean diffuse attenuation coefficient as kD490 (m-1) in the year prior to the 2 year target period
+par.max = Maximum photosynthetically active radiation (PAR) (einstein m-2 s-1) during the 2 year target period
+par.max.prior = Maximum photosynthetically active radiation (PAR) (einstein m-2 s-1) in the year prior to the 2 year target period
+par.mean = Mean photosynthetically active radiation (PAR) (einstein m-2 s-1) during the 2 year target period
+par.mean.prior = Mean photosynthetically active radiation (PAR) (einstein m-2 s-1) in the year prior to the 2 year target period
+Temp.max = Maximum temperature (* C) during the 2 year target period
+Temp.max.prior = Maximum temperature (* C) in the year prior to the 2 year target period
+Temp.mean = Mean temperature (* C) during the 2 year target period
+Temp.mean.prior = Mean temperature (* C) in the year prior to the 2 year target period
+Temp.min = Minimum temperature (* C) during the 2 year target period
+Temp.min.prior = Minimum temperature (* C) in the year prior to the 2 year target period
+Heat.1 = Number of days above bleaching threshold during the 2 year target period (see Jones et al. 2020 for calculations https://doi.org/10.1007/s00338-020-01994-8)
+Heat.prior = Number of days above bleaching threshold in the year prior to survey (see Jones et al. 2020 for calculations https://doi.org/10.1007/s00338-020-01994-8)
+Cold.1 = Number of days below cold stress threshold during the 2 year target period (see Jones et al. 2020 for calculations https://doi.org/10.1007/s00338-020-01994-8)
+Cold.prior = Number of days below cold stress threshold in the year prior to survey (see Jones et al. 2020 for calculations https://doi.org/10.1007/s00338-020-01994-8)
+DHW = Degree heating weeks
+
+
