@@ -362,6 +362,7 @@ ggplot(imp4, aes(x=Var.Names,  y=Imp)) +
   scale_color_continuous(type= "viridis")
 
 #model improved - lets see if more model trimming needed then plot partial regressions
+
 ```
 
 
@@ -400,7 +401,7 @@ imp5 <- as.data.frame(round(importance(forest.5), 2))
 imp5$Var.Names <- row.names(imp5)
 names(imp5) <- c("Imp", "Node.3", "Var.Names")
 
-ggplot(imp5, aes(x=Var.Names,  y=Imp)) +
+var.imp2 <- ggplot(imp5, aes(x=Var.Names,  y=Imp)) +
   geom_segment(aes(x=reorder(Var.Names,Imp), xend=Var.Names, y=0, yend=Imp), color="grey") +
   geom_point(aes(color=Imp), size = 5) +
   labs(y = bquote("%IncMSE"))+
@@ -413,7 +414,11 @@ ggplot(imp5, aes(x=Var.Names,  y=Imp)) +
         axis.title.x = element_text(size = 14),
         axis.line = element_line(linewidth = 1), 
         axis.ticks = element_blank(),legend.position="")+
-  scale_color_continuous(type= "viridis")
+  scale_color_continuous(type= "viridis")+
+  scale_x_discrete(labels = c("Temp.max" = "Temp.max", "Temp.mean" = "Temp.mean",
+                              "Temp.max.prior" = "Temp.max.prior", "Chl.max" = "Chl.max"))
+
+#ggsave(var.imp2, file = "Figure S2. Disease severity var imp.png", width  = 4, height = 4, dpi = 300)
 
 ```
 
@@ -673,27 +678,39 @@ plot(residuals(mod.10)~sev.max3$Temp.max) #looks good
 
 ```{r}
 
-coef.10 <- coefficients(mod.10)
+#extract coefficients
+coefficients(mod.10)
 
-exp(coef.10)/(1+exp(coef.10))
-1/(exp(-0.817)/(1+exp(-0.817)))
-# negative relationship with max.temp so to get true probability do 1/prob
+#(Intercept)    Temp.max 
+#25.4017205  -0.8171758
 
-print(1/0.3063635)
-# 3 times less likely to die with each unit increase in temp
+exp(-0.817) #0.4418  decrease in odds ratio of being diseased with each increase in temperature
+#1/0.4418 = 2.3
+exp(0.1) #1.1 
+
+#then calculate probability as prob = (odds/(1+odds)) or exp(coef)/(1+exp(coef))
+
+exp(-0.817)/(1+exp(-0.817))
+#probability = 0.3064
+
 ```
 
 # Primary environmental driver of disease severity
 
 ```{r}
 
-predict <- predict(mod.10, newdata = sev.max3, type = "response")
+predict <- predict.glm(mod.10, newdata = sev.max3, type = "response", se.fit = T)
+sev.max3 <- subset(sev.max2, Site != "The Maze" & Site != "Rawa Reef")
 
-sev.max3 <- cbind(sev.max3, predict)
-colnames(sev.max3)[colnames(sev.max3) == "predict"] <- "GLM.pred"
+sev.max3 <- cbind(sev.max3, predict$fit, predict$se.fit)
+colnames(sev.max3)[colnames(sev.max3) == "predict$fit"] <- "GLM.pred"
+colnames(sev.max3)[colnames(sev.max3) == "predict$se.fit"] <- "se.fit"
 
 ggplot(sev.max3)+
-  geom_smooth(aes(x = Temp.max, y = GLM.pred), method = "glm")+
+  geom_smooth(aes(x = Temp.max, y = GLM.pred), method = "glm", 
+              method.args = list(family = quasibinomial))+
+  geom_line(aes(x = Temp.max, y = GLM.pred + se.fit), lty = 2)+
+  geom_line(aes(x = Temp.max, y = GLM.pred - se.fit), lty = 2)+
   geom_point(aes(x = Temp.max, y = modelled.dead), size = 2)+
   geom_point(aes(x = Temp.max, y = modelled.dead), colour = "grey", size = 1.5)+
   theme_classic()+
@@ -704,9 +721,9 @@ ggplot(sev.max3)+
         axis.line = element_line(linewidth = 1))+
   scale_y_continuous(limits = c(0,1))+
   scale_x_continuous(limits = c(30, 34))+
-      labs(y = bquote('Mortality Probability'), x = "Maximum Temperature °c")
+        labs(y = bquote('Predicted Proportion Dead'), x = "Maximum Temperature °C")
 
-#ggsave(file = "Disease severity vs Maximum temperature.png")
+#ggsave(file = "Disease severity vs Maximum temperature.png", width = 6, height = 4, dpi = 600)
 
 ```
 

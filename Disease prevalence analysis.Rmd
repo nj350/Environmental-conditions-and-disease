@@ -376,7 +376,7 @@ imp6 <- as.data.frame(round(importance(forest.6), 2))
 imp6$Var.Names <- row.names(imp6)
 names(imp6) <- c("Imp", "Node.3", "Var.Names")
 
-ggplot(imp6, aes(x=Var.Names,  y=Imp)) +
+var.imp1 <- ggplot(imp6, aes(x=Var.Names,  y=Imp)) +
   geom_segment(aes(x=reorder(Var.Names,Imp), xend=Var.Names, y=0, yend=Imp), color="grey") +
   geom_point(aes(color=Imp), size = 5) +
   labs(y = bquote("%IncMSE"))+
@@ -389,9 +389,14 @@ ggplot(imp6, aes(x=Var.Names,  y=Imp)) +
         axis.title.x = element_text(size = 14),
         axis.line = element_line(linewidth = 1), 
         axis.ticks = element_blank(),legend.position="")+
-  scale_color_continuous(type= "viridis")
+  scale_color_continuous(type= "viridis")+
+  scale_x_discrete(labels = c("par.max" = "PAR.max", "Temp.max" = "Temp.max", "Temp.mean.3" = "Temp.mean.3months",
+                              "par.mean.3" = "PAR.mean.3months", "Chl.max" = "Chl.max", "par.max.yr" = "PAR.max.1yr"))
+
+#ggsave(var.imp1, file = "Figure S1. Disease susceptibility var imp.png", width  = 4, height = 4, dpi = 300)
 
 ```
+
 ### Extract the main predictors and look at their relationship with disease prevalence
 
 ```{r}
@@ -459,6 +464,8 @@ sims <- simulateResiduals(model.full) #briefly assess full model fit, basically 
 
 plot(sims)
 
+sum(prevalence$Count)
+
 ```
 
 ### Now do model selection
@@ -469,11 +476,10 @@ Start removing non-significant interactions, try to keep main effects as random 
 
 #remove temp.max:par.max.yr
 
-Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.max.yr + par.mean.3 +
-                    Temp.max:par.max + Temp.max:Chl.max + Temp.max:par.max.yr + Temp.max:par.mean.3 +
-                    par.max:Chl.max + par.max:Temp.mean.3 + Temp.mean.3:Chl.max + Temp.mean.3:par.max.yr + Temp.mean.3:par.mean.3+
-                    Chl.max:par.max.yr + Chl.max:par.mean.3 + (1|sub.yr)
-
+#Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.max.yr + par.mean.3 +
+#                    Temp.max:par.max + Temp.max:Chl.max + Temp.max:par.max.yr + Temp.max:par.mean.3 +
+#                    par.max:Chl.max + par.max:Temp.mean.3 + Temp.mean.3:Chl.max + Temp.mean.3:par.max.yr + #Temp.mean.3:par.mean.3+
+#                    Chl.max:par.max.yr + Chl.max:par.mean.3 + (1|sub.yr)
 
 model.1 <- glmmTMB(Prev ~ Temp.max + par.max + Temp.mean.3 + Chl.max + par.max.yr + par.mean.3 +
                     Temp.max:par.max + Temp.max:Chl.max + Temp.max:par.mean.3 +
@@ -698,9 +704,34 @@ summary(prevalence$Chl.max)
 summary(prevalence$par.mean.3)
 
 ```
+### Forest plot of random effect to look at spatiotemporal variation in disease prevalence
+
+```{r}
+
+forest.plot <- plot_model(fitted.model, sort.est = T, type = "re", grid = F)+
+theme(legend.position = c(0.15,0.2),
+        legend.text = element_text(size = 8, colour = "black"),
+        title = element_blank(),
+      legend.title = element_blank(),
+        axis.title.y = element_text(size = 12, colour = "black", face = "bold"),
+        axis.text.y = element_text(size = 10, hjust = 1, colour = "black"),  
+        axis.text.x = element_text(size = 10, colour = "black"),
+        axis.title.x = element_text(size = 12, colour = "black", face = "bold"),
+        axis.line = element_line(colour = "black", size = 0.5), 
+        panel.border =  element_rect(size = 0.5, colour = "black", fill = NA),
+        panel.grid.major = element_blank(), 
+        panel.grid.minor = element_blank(), 
+        panel.background = element_blank())+
+  labs(x = "Predictors", y = "Odds Ratio")+
+  geom_hline(yintercept = 1, lty = 2)
+
+```
+
 ### Estimates - Convert logit coefficient to odds ratio and probability
 
 ```{r}
+
+exp(-2.44)
 
 #max.temp
 exp(0.700616) # odds ratio, each unit change = change in odds ratio
@@ -710,17 +741,13 @@ exp(0.700616)/(1+exp(0.700616)) #probability actually a bit less intuitive
 exp(0.035188)/(1+exp(0.035188))
 exp(0.035188)
 
-#temp.mean.3 - negative so would be divided by 1 to get probability of decrease
-1/(exp(-0.423842)/(1+exp(-0.423842))) 
-1/(exp(-0.423842))
+#temp.mean.3
+exp(-0.423842)/(1+exp(-0.423842))
+exp(-0.423842)
 
-#par.mean.3 - negative so would be divided by 1 to get probability of decrease
-1/(exp(-0.243504)/(1+exp(-0.243504)))
-1/(exp(-0.243504))
-
-#raw estimates don't make much sense for interactions so plot below, but still
-#temp.max*chl.max
-1/(exp(-0.101355)/(1+exp(-0.101355)))
+#par.mean.3
+exp(-0.243504)/(1+exp(-0.243504))
+exp(-0.243504)
 
 #calculate trends on logit scale at various intervals (e.g., mean, below and above)
 emtrends(fitted.model, ~ Chl.max, var="Temp.max", at=list(Chl.max=c(0,0.5,1.5,2.5, 3, 3.5,4, 6, 6.5, 7, 10, 12, 20, 43)))
@@ -729,11 +756,17 @@ emtrends(fitted.model, ~ Chl.max, var="Temp.max", at=list(Chl.max=c(0,0.5,1.5,2.
 #convert to odds ratios
 
 #between zero and three which is when becomes no dif to zero change with temp
+#chl = 0
 exp(0.7006)
+exp(0.2)
+
 exp(0.6492)
 exp(0.55)
 exp(0.44)
+
+#chl = 3
 exp(0.39)
+exp(0.178)
 
 #odds ratios between 2 and 1.48 (basically 50-100% increase in disease prob with each increase temp)
 
@@ -783,7 +816,7 @@ interact.fig <- interactions::interact_plot(int.model,
                             pred = Temp.max, modx = Chl.max, 
                             data = pred.df, legend.main = bquote('Chlorophyll-a concentration (max)'), modx.values = c(0, 3.4, 8.7), modx.labels = c("0 (-1 SD)","3.4 (mean)", "8.7 (+1 SD)"))+
   theme_classic()+
-  theme(legend.position = c(0.74,0.85),
+  theme(legend.position = c(0.7,0.88),
         legend.text = element_text(size = 10, colour = "black"),
       legend.title = element_text(size = 12, colour = "black"),
         axis.title.y = element_text(size = 14, colour = "black"),
@@ -794,14 +827,12 @@ interact.fig <- interactions::interact_plot(int.model,
         panel.border =  element_rect(size = 1, colour = "black", fill = NA),
         panel.grid.major = element_blank(), 
         panel.grid.minor = element_blank(), 
-        strip.background = element_blank(),
-        strip.text = element_text(size = 12),
         panel.background = element_blank())+
-    labs(y = bquote('Disease Probability'), x = bquote('Maximum Temperature (°c)'))
+    labs(y = bquote('Disease Probability'), x = bquote('Maximum Temperature (°C)'))
 
 interact.fig
 
-#ggsave(interact.fig, file = "Max temp vs Max Chl interaction.png")
+ggsave(interact.fig, file = "Max temp vs Max Chl interaction.png", width = 6, height = 6, dpi= 600)
 
 ```
 Out of interest I did try removing the highest chl-a values (>12) which appear as outliers in boxplot. The interactive effect of temp.max:chl.max is even stronger. Preference is to leave all data in though so kept original model
@@ -823,27 +854,27 @@ interact.fig2 <- interactions::interact_plot(int.model,
                             modx.values = c(49, 52, 55),
                             modx.labels = c("49 (-1 SD)", "52 (mean)", "55 (+1 SD)"))+
                                 theme_classic()+
-  theme(legend.position = c(0.2,0.85),
+  theme(legend.position = c(0.2,0.88),
         legend.text = element_text(size = 10, colour = "black"),
       legend.title = element_text(size = 12, colour = "black"),
         axis.title.y = element_text(size = 14, colour = "black"),
         axis.text.y = element_text(size = 12, hjust = 1, colour = "black"),  
         axis.text.x = element_text(size = 12, hjust = 1, colour = "black"),
-        axis.title.x = element_text(size = 14, colour = "black"),
+        axis.title.x = element_text(size = 14, colour = "black", 
+                            margin = margin(t = -5, r = 0, b = 0, l = 0)),
         axis.line = element_line(colour = "black", linewidth = 1), 
         panel.border =  element_rect(size = 1, colour = "black", fill = NA),
         panel.grid.major = element_blank(), 
         panel.grid.minor = element_blank(), 
-        strip.background = element_blank(),
-        strip.text = element_text(size = 12),
         panel.background = element_blank())+
     labs(y = bquote('Disease Probability'), x = bquote('Chlorophyll-a concentration'~ ('mg'~ m^-3)))+
   scale_x_continuous(limits = c(0, 20))+
-  scale_y_continuous(limits = c(0, 0.12), labels = c(0, 0.02, 0.04, 0.06, 0.08, 0.10))
+  scale_y_continuous(limits = c(0, 0.12), labels = c(0, 0.02, 0.04, 0.06, 0.08, 0.10), 
+                     breaks = c(0, 0.02, 0.04, 0.06, 0.08, 0.10))
 
 interact.fig2
 
-#ggsave(interact.fig2, file = "Max Chl vs mean 3 month par interaction.png")
+ggsave(interact.fig2, file = "Max Chl vs mean 3 month par interaction.png", width = 6, height = 6, dpi= 600)
 
 ```
 ### Two interaction plot
@@ -854,8 +885,10 @@ library(gridExtra)
 interaction.figure <-  gridExtra::grid.arrange(interact.fig + labs(tag = "a"), 
                                                interact.fig2 + labs(tag = "b"), nrow = 1)
 
-#ggsave(interaction.figure, file = "Disease susceptibility interactions.png", 
-#       width = 12, height = 6, dpi = 300)
+library(patchwork)
+
+ggsave(interact.fig + labs(tag = "a") + interact.fig2 + labs(tag = "b"), file = "Disease susceptibility interactions.png", 
+       width = 12, height = 6, dpi = 300)
 
 ```
 
