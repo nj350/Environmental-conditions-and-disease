@@ -90,4 +90,20 @@ Cold.1 = Number of days below cold stress threshold during the 2 year target per
 Cold.prior = Number of days below cold stress threshold in the year prior to survey (see Jones et al. 2020 for calculations https://doi.org/10.1007/s00338-020-01994-8)
 DHW = Degree heating weeks
 
-
+immunedat_final
+Sample ID = unique sample ID for each fragment
+Genet = fragments genet
+Tank # = tank that fragment was housed in during experiment
+Treatment = Treatment group, corresponding to combination of Temperature and Nutrient (ammonium)
+Temp = temperature treatment, three levels
+Nutrients = ammonium treatment, three levels
+Immune = Whether fragment was immune challenged with heat killed bacteria (bacteria) or not (control)
+NutInf = Nutrient and immune challenge combination
+CAT = catalase (activity per mg of protein) 
+POX = peroxidase (activity per mg of protein)
+PO = Phenoloxidase (activity per mg of protein)
+TPO = total phenoloxidase (activity per mg of protein)
+MEL = melanin concentration (mg per mg of tissue)
+AB_DT = bacterial doubling time (time taken for number of cells to double) - used in statistics
+AB_PER = percent inhibition of bacterial growth
+SYM_DENS = symbiont density (cells per cm2) 
